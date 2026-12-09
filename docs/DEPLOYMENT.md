@@ -1,5 +1,7 @@
 # Deploying on a department server
 
+For a plain-language version of these steps, see [SETUP_GUIDE.md](SETUP_GUIDE.md).
+
 Target: one Linux server (Ubuntu 24.04 LTS recommended) inside the department network or a
 secure private cloud. 4+ CPU cores, 16 GB RAM, and disk for photos (camera-trap originals are
 2–6 MB each; plan for 2× the photo volume plus backups). A GPU is only needed to train a model.
@@ -48,7 +50,7 @@ cp deploy/.env.example deploy/.env && nano deploy/.env       # passwords, secret
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 docker compose -f deploy/docker-compose.yml exec app python -m app.cli create-user admin admin "Full Name"
 ```
-The Docker files were written but not run in the build environment; check the first start carefully.
+Before the first start: `sudo chown -R 1000:1000 /srv/atr/data` (the app runs as user 1000). This path was tested end to end, including HTTPS and an encrypted backup and restore. A step-by-step version is in docs/SETUP_GUIDE.md.
 
 ## 3. HTTPS
 Put the certificate from your department or NIC certificate authority in `/srv/atr/tls/server.crt`

@@ -35,12 +35,19 @@ from operators and viewers, a hash-chained **append-only audit log** (the databa
 | CSV / GeoJSON export, evaluation report (day vs IR, quality, side) | Working |
 | Deep re-ID embedding (PyTorch) and training script | Plumbing tested; **needs ATR's labelled photos** to be useful |
 | Automatic tiger detector (MegaDetector plugin) | Code included, **not tested** (weights could not be downloaded in the build environment) |
-| Docker deployment files | Written, **not tested** (no Docker in the build environment). The bare-metal setup below was tested. |
+| Docker deployment with HTTPS, encrypted backup and restore | Tested end to end |
 
 **Important:** the matching accuracy has not been measured on real ATR photos yet. Before relying on it,
 load a set of already-identified ATR photos, verify them in the system, and run `scripts/evaluate.py`
 (see [docs/MATCHING_AND_VALIDATION.md](docs/MATCHING_AND_VALIDATION.md)). The system is a decision aid.
 It must never be the only evidence for enforcement or legal action.
+
+## Installing on a server
+**Start here:** [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) is a plain-language, step-by-step guide for the IT team
+(Ubuntu + Docker, about one hour).
+
+> **GitHub Pages cannot run this system.** It only serves static pages; the system needs a server with a
+> database. Turn Pages off under Settings → Pages (see the setup guide).
 
 ## Quick start (development, Ubuntu 24.04)
 
@@ -70,7 +77,8 @@ cd backend && python -m pytest -q
 ```
 
 ## Documentation
-- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): installing on a department server, HTTPS, encryption, backups
+- [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md): plain-language server setup for the IT team
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md): technical details for installing on a department server, HTTPS, encryption, backups
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md): day-to-day workflow for each role
 - [docs/MATCHING_AND_VALIDATION.md](docs/MATCHING_AND_VALIDATION.md): how matching works, its limits, how to test it, and how to train an ATR model
 - [docs/DATA_PROTECTION.md](docs/DATA_PROTECTION.md): how each precaution in the specification is implemented

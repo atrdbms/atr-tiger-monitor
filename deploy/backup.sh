@@ -16,12 +16,12 @@ if command -v docker >/dev/null && docker compose -f "$(dirname "$0")/docker-com
   docker compose -f "$(dirname "$0")/docker-compose.yml" exec -T db pg_dump -U atr -Fc atr
 else
   pg_dump -Fc "${PGDATABASE:-atr}"
-fi | gpg --batch --yes --encrypt --recipient "$RECIPIENT" -o "$DEST/atr-db-$STAMP.dump.gpg"
+fi | gpg --batch --yes --trust-model always --encrypt --recipient "$RECIPIENT" -o "$DEST/atr-db-$STAMP.dump.gpg"
 
 # 2. Image repository: originals never change, so a manifest + incremental tar is enough
 find "$DATA_DIR/originals" -type f -printf '%P\n' | sort > "$DEST/originals-manifest-$STAMP.txt"
 tar -C "$DATA_DIR" --listed-incremental="$DEST/originals.snar" -cf - originals \
-  | gpg --batch --yes --encrypt --recipient "$RECIPIENT" -o "$DEST/atr-originals-$STAMP.tar.gpg"
+  | gpg --batch --yes --trust-model always --encrypt --recipient "$RECIPIENT" -o "$DEST/atr-originals-$STAMP.tar.gpg"
 
 # 3. Checksums of the backup files themselves
 ( cd "$DEST" && sha256sum atr-*-"$STAMP".* > "SHA256SUMS-$STAMP" )
