@@ -1,0 +1,481 @@
+"use strict";
+/* ATR Tiger ID - single-page interface (no build step, no external libraries). */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ME = { user: null };
+const can = p => ME.user && ME.user.permissions.includes(p);
+const fmt = iso => iso ? new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—";
+const fmtD = iso => iso ? new Date(iso).toLocaleDateString("en-IN", { dateStyle: "medium" }) : "—";
+const imgUrl = (id, kind) => `/api/images/${id}/file/${kind}`;
+const STATUS = {
+  processing: "Processing", needs_crop: "Needs crop", pending_review: "Waiting for review",
+  awaiting_second_review: "Waiting for 2nd review", disputed: "Reviewers disagree", confirmed: "Confirmed match",
+  new_tiger: "New tiger (verified)", uncertain: "Uncertain", rejected: "Rejected", failed: "Processing failed"
+};
+
+async function api(path, opts = {}) {
+  const o = { credentials: "same-origin", ...opts };
+  if (o.json !== undefined) { o.body = JSON.stringify(o.json); o.headers = { "Content-Type": "application/json" }; delete o.json; }
+  const r = await fetch(path, o);
+  if (r.status === 401 && !path.startsWith("/api/auth/login")) { ME.user = null; location.hash = "#/login"; throw new Error("Please sign in"); }
+  const ct = r.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(typeof body === "object" ? (Array.isArray(body.detail) ? body.detail.map(d => d.msg).join("; ") : body.detail) : body);
+  return body;
+}
+function toast(msg, err) {
+  const t = $("#toast"); t.textContent = msg; t.className = err ? "err" : ""; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, err ? 7000 : 3500);
+}
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message, true); } };
+const pill = (txt, cls = "") => `<span class="pill ${cls}">${esc(txt)}</span>`;
+const qpill = g => g ? pill("quality: " + g, g) : "";
+const statusPill = s => pill(STATUS[s] || s, { confirmed: "good", new_tiger: "good", rejected: "poor", disputed: "poor", uncertain: "fair" }[s] || "");
+
+/* ------------------------------------------------------------------ shell */
+async function boot() {
+  try { ME.user = await api("/api/auth/me"); } catch { ME.user = null; }
+  window.addEventListener("hashchange", route);
+  $("#logout").addEventListener("click", guard(async () => { await api("/api/auth/logout", { method: "POST" }); ME.user = null; location.hash = "#/login"; }));
+  route();
+}
+async function nav() {
+  $("#top").hidden = !ME.user;
+  if (!ME.user) return;
+  $("#who").textContent = `${ME.user.full_name} (${ME.user.role})`;
+  let counts = {};
+  try { counts = (await api("/api/stats")).images; } catch { }
+  const links = [["#/", "Dashboard"]];
+  if (can("upload")) links.push(["#/upload", "Upload"]);
+  if (can("set_crop")) links.push(["#/queue/crop", "Crop", counts.needs_crop]);
+  if (can("review")) links.push(["#/queue/first", "Review", counts.pending_review], ["#/queue/second", "2nd review", counts.awaiting_second_review]);
+  if (can("review") || can("resolve_dispute")) links.push(["#/queue/disputed", "Disputes", counts.disputed]);
+  links.push(["#/tigers", "Tigers"], ["#/images", "Photos"]);
+  if (can("view_audit")) links.push(["#/audit", "Audit log"]);
+  if (can("manage_users")) links.push(["#/users", "Users"]);
+  const h = location.hash || "#/";
+  $("#nav").innerHTML = links.map(([href, t, n]) => `<a href="${href}" class="${h === href ? "on" : ""}">${t}${n ? `<span class="n">${n}</span>` : ""}</a>`).join("");
+}
+async function route() {
+  const h = location.hash || "#/";
+  if (!ME.user && h !== "#/login") { location.hash = "#/login"; return; }
+  await nav();
+  const m = $("#main");
+  const parts = h.slice(2).split("/");
+  const views = { "": dashboard, login, upload, queue, crop: cropView, review: reviewView, tigers, tiger: tigerView, images, audit: auditView, users: usersView };
+  const v = views[parts[0]] || dashboard;
+  m.innerHTML = `<p class="muted">Loading…</p>`;
+  try { await v(m, ...parts.slice(1)); } catch (e) { m.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
+  window.scrollTo(0, 0);
+}
+
+/* ------------------------------------------------------------------ login */
+async function login(m) {
+  m.innerHTML = `<div class="card login"><h1>ATR Tiger Identification</h1>
+  <p class="muted small">Restricted ATR system. Authorised staff only. All actions are logged.</p>
+  <form id="f"><label>Username</label><input name="username" autocomplete="username" required>
+  <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
+  <p><button class="primary" style="width:100%">Sign in</button></p></form></div>`;
+  $("#f").addEventListener("submit", guard(async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const r = await api("/api/auth/login", { method: "POST", json: { username: fd.get("username"), password: fd.get("password") } });
+    ME.user = r.user; location.hash = "#/";
+  }));
+}
+
+/* ------------------------------------------------------------------ dashboard */
+async function dashboard(m) {
+  const s = await api("/api/stats");
+  const n = k => s.images[k] || 0;
+  const tig = (s.tigers.active || 0), prov = (s.tigers.provisional || 0);
+  const rank = s.ai_rank_of_confirmed_matches;
+  const totalConf = Object.values(rank).reduce((a, b) => a + b, 0);
+  const top1 = rank["1"] || 0;
+  m.innerHTML = `<h1>Dashboard</h1>
+  <div class="grid g4">
+    ${[["Tigers (verified)", tig, "#/tigers"], ["Provisional tigers", prov, "#/tigers"], ["Needs crop", n("needs_crop"), "#/queue/crop"],
+      ["Waiting for review", n("pending_review"), "#/queue/first"], ["Waiting for 2nd review", n("awaiting_second_review"), "#/queue/second"],
+      ["Disputed", n("disputed"), "#/queue/disputed"], ["Uncertain", n("uncertain"), "#/queue/uncertain"],
+      ["Processing / failed", n("processing") + n("failed"), "#/queue/processing"]]
+      .map(([l, v, href]) => `<a class="card" style="text-decoration:none;color:inherit" href="${href}"><div class="stat">${v}</div><div class="statl">${l}</div></a>`).join("")}
+  </div>
+  <div class="card"><h2>How often the reviewers picked the system's first suggestion</h2>
+  <p>${totalConf ? `${top1} of ${totalConf} confirmed matches (${Math.round(100 * top1 / totalConf)}%) were the first suggestion.` : "No confirmed matches yet."}
+  <span class="muted small">This monitors the matcher. It is not proof of identity, and is no substitute for testing on held-out photos (see docs/VALIDATION.md).</span></p>
+  ${can("export") ? `<p><a class="btn" href="/api/export/detections.csv">Download detections (CSV)</a> ${can("view_gps") ? `<a class="btn" href="/api/export/detections.geojson">GeoJSON with GPS (restricted)</a>` : ""}</p>` : ""}
+  </div>`;
+}
+
+/* ------------------------------------------------------------------ upload */
+async function upload(m) {
+  m.innerHTML = `<h1>Upload camera-trap photos</h1>
+  <div class="notice">The original file is stored unchanged with its SHA-256 checksum. Exact copies of a photo already in the system are refused automatically, and near-identical copies are flagged.</div>
+  <form id="f" class="card">
+  <div class="drop" id="drop">Drop photos here or <input type="file" id="files" name="files" multiple accept=".jpg,.jpeg,.png,.tif,.tiff" style="width:auto"></div>
+  <p class="small muted" id="fcount"></p>
+  <div class="grid g4">
+    <div><label>Camera ID *</label><input name="camera_id" required></div>
+    <div><label>Grid ID</label><input name="grid_id"></div>
+    <div><label>Date and time (used if the photo has no EXIF time)</label><input name="captured_at" type="datetime-local"></div>
+    <div><label>Body side shown</label><select name="viewpoint"><option value="unknown">Unknown / mixed</option><option value="left">Left flank</option><option value="right">Right flank</option><option value="front">Front</option></select></div>
+    <div><label>Range</label><input name="range_name"></div>
+    <div><label>Beat</label><input name="beat"></div>
+    <div><label>Location name</label><input name="location_name"></div>
+    <div><label>Survey session</label><input name="session_label" placeholder="e.g. Phase IV 2026-27"></div>
+    <div><label>Latitude (restricted)</label><input name="lat" inputmode="decimal"></div>
+    <div><label>Longitude (restricted)</label><input name="lon" inputmode="decimal"></div>
+  </div>
+  <label>Notes</label><textarea name="notes"></textarea>
+  <p><button class="primary" id="go">Upload</button></p></form>
+  <div id="res"></div>`;
+  const files = $("#files"), drop = $("#drop");
+  let picked = [];
+  const show = () => $("#fcount").textContent = picked.length ? `${picked.length} file(s) selected` : "";
+  files.addEventListener("change", () => { picked = [...files.files]; show(); });
+  drop.addEventListener("dragover", e => { e.preventDefault(); });
+  drop.addEventListener("drop", e => { e.preventDefault(); picked = [...e.dataTransfer.files]; show(); });
+  $("#f").addEventListener("submit", guard(async e => {
+    e.preventDefault();
+    if (!picked.length) throw new Error("Choose at least one photo");
+    const fd = new FormData(e.target); fd.delete("files");
+    picked.forEach(f => fd.append("files", f, f.name));
+    $("#go").disabled = true; $("#go").textContent = "Uploading…";
+    try {
+      const r = await api("/api/images", { method: "POST", body: fd });
+      $("#res").innerHTML = `<div class="card"><h2>Result</h2><table><tr><th>File</th><th>Result</th><th>Details</th></tr>
+        ${r.results.map(x => `<tr><td>${esc(x.filename)}</td><td>${x.result === "created" ? pill("added", "good") : x.result === "duplicate" ? pill("duplicate - not added", "poor") : pill("error", "poor")}</td>
+        <td>${esc(x.message || "")}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
+        ${x.image_id ? ` <a href="#/review/${x.image_id}">open #${x.image_id}</a>` : ""} ${x.sha256 ? `<div class="mono muted">SHA-256 ${x.sha256}</div>` : ""}</td></tr>`).join("")}</table>
+        <p><a class="btn primary" href="#/queue/crop">Go to crop queue</a></p></div>`;
+      picked = []; files.value = ""; show(); nav();
+    } finally { $("#go").disabled = false; $("#go").textContent = "Upload"; }
+  }));
+}
+
+/* ------------------------------------------------------------------ queues */
+async function queue(m, kind = "first") {
+  const titles = { crop: "Crop queue - draw a box around the tiger's flank", first: "Review queue", second: "Second review (two-person verification)",
+    disputed: "Disputes - reviewers disagreed", uncertain: "Uncertain photos", processing: "Processing / failed" };
+  const rows = await api(`/api/review/queue?kind=${kind}`);
+  const target = kind === "crop" ? "crop" : "review";
+  m.innerHTML = `<h1>${titles[kind] || kind}</h1>
+  ${kind === "second" ? `<div class="notice">A different biologist must confirm each new tiger${""} and each match. Your own first reviews are marked and cannot be confirmed by you.</div>` : ""}
+  ${rows.length ? `<div class="thumbs">${rows.map(r => `<a class="thumb" href="#/${target}/${r.id}"><img loading="lazy" src="${imgUrl(r.id, "thumb")}" alt="">
+  <div><b>#${r.id}</b> ${esc(r.camera_id)} · ${esc(r.viewpoint)} ${r.is_night_ir ? pill("IR", "ir") : ""} ${qpill(r.quality_grade)}<br>${fmt(r.captured_at)}
+  ${r.top_candidate ? `<br><span class="ai-label">AI suggests</span> ${esc(r.top_candidate.tiger_code)} ${pill(r.top_candidate.band, r.top_candidate.band)}` : ""}
+  ${r.first_review ? `<br>1st: ${esc(r.first_review.decision)} by ${esc(r.first_review.reviewer)}${r.mine ? " (you)" : ""}` : ""}
+  ${r.near_duplicate_of_id ? `<br>${pill("near-duplicate of #" + r.near_duplicate_of_id, "fair")}` : ""}
+  ${r.status === "failed" ? `<br>${pill("failed", "poor")}` : ""}</div></a>`).join("")}</div>` : `<p class="muted">Nothing here.</p>`}`;
+}
+
+/* ------------------------------------------------------------------ crop */
+async function cropView(m, id) {
+  const img = await api(`/api/images/${id}`);
+  m.innerHTML = `<h1>Crop photo #${img.id} <span class="small muted">${esc(img.original_filename)}</span></h1>
+  <div class="grid g2" style="grid-template-columns:2fr 1fr">
+   <div class="card"><div class="cropwrap" id="cw"><img id="ci" src="${imgUrl(img.id, "display")}" alt="" draggable="false"><div class="cropbox" id="cb" hidden></div></div>
+   <p class="small muted">Drag a box over the body side with the clearest stripes, shoulder to hip. Leave out the face, legs, grass and other animals where you can. Hatched bands are the camera's data strip and are ignored.</p></div>
+   <div class="card"><h3>Body side</h3><div class="row" id="vp">${["left", "right", "front", "unknown"].map(v => `<button data-v="${v}" class="${img.viewpoint === v ? "sel" : ""}">${v}</button>`).join("")}</div>
+   <p class="small muted">Left flank = the tiger's left side faces the camera (head usually to the left of the picture).</p>
+   <p><button class="primary" id="save" disabled>Save crop and find matches</button></p>
+   <p><button id="whole">Use whole photo (not recommended)</button></p>
+   <div class="kv small"><div>Camera</div><div>${esc(img.camera_id)}</div><div>Captured</div><div>${fmt(img.captured_at)}</div><div>Size</div><div>${img.width}×${img.height}</div></div>
+   ${img.near_duplicate_of_id ? `<div class="notice warn">Almost identical to <a href="#/review/${img.near_duplicate_of_id}">#${img.near_duplicate_of_id}</a>. If it is the same frame, ask an admin to archive this copy.</div>` : ""}
+   </div></div>`;
+  let vp = img.viewpoint, box = img.crop_box ? [...img.crop_box] : null;
+  $$("#vp button").forEach(b => b.addEventListener("click", () => { vp = b.dataset.v; $$("#vp button").forEach(x => x.classList.toggle("sel", x === b)); }));
+  const ci = $("#ci"), cb = $("#cb"), cw = $("#cw");
+  const scale = () => ci.clientWidth / img.width;
+  const draw = () => {
+    if (!box) { cb.hidden = true; return; }
+    const s = scale(); cb.hidden = false;
+    Object.assign(cb.style, { left: box[0] * s + "px", top: box[1] * s + "px", width: box[2] * s + "px", height: box[3] * s + "px" });
+    $("#save").disabled = false;
+  };
+  ci.addEventListener("load", () => {
+    const s = scale(), [t, b] = img.info_strip || [0, 0];
+    if (t) cw.insertAdjacentHTML("beforeend", `<div class="strip" style="top:0;height:${t * s}px"></div>`);
+    if (b) cw.insertAdjacentHTML("beforeend", `<div class="strip" style="bottom:0;height:${b * s}px"></div>`);
+    draw();
+  });
+  let start = null;
+  const pos = e => { const r = ci.getBoundingClientRect(); const p = e.touches ? e.touches[0] : e; return [(p.clientX - r.left) / scale(), (p.clientY - r.top) / scale()]; };
+  const down = e => { e.preventDefault(); start = pos(e); };
+  const move = e => {
+    if (!start) return; const p = pos(e);
+    const x = Math.max(0, Math.min(start[0], p[0])), y = Math.max(0, Math.min(start[1], p[1]));
+    box = [x, y, Math.min(img.width, Math.max(start[0], p[0])) - x, Math.min(img.height, Math.max(start[1], p[1])) - y]; draw();
+  };
+  const up = () => { start = null; };
+  cw.addEventListener("mousedown", down); window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  cw.addEventListener("touchstart", down, { passive: false }); cw.addEventListener("touchmove", move); cw.addEventListener("touchend", up);
+  const save = async whole => {
+    await api(`/api/images/${img.id}/crop`, { method: "PUT", json: { box: whole ? null : box, viewpoint: vp } });
+    toast("Saved. Matching…");
+    const q = await api("/api/review/queue?kind=crop");
+    const next = q.find(r => r.id !== img.id);
+    location.hash = next ? `#/crop/${next.id}` : `#/review/${img.id}`;
+  };
+  $("#save").addEventListener("click", guard(() => save(false)));
+  $("#whole").addEventListener("click", guard(() => save(true)));
+}
+
+/* ------------------------------------------------------------------ review */
+async function reviewView(m, id) {
+  let img = await api(`/api/images/${id}`);
+  if (img.status === "processing") {
+    m.innerHTML = `<p>Photo #${img.id} is being processed…</p>`;
+    setTimeout(() => { if (location.hash === `#/review/${id}`) route(); }, 2000); return;
+  }
+  const tigersList = await api("/api/tigers");
+  const cands = (img.candidates || []).filter(c => !c.pending_peer);
+  const peers = (img.candidates || []).filter(c => c.pending_peer);
+  const q = img.quality || {};
+  const mode = img.status === "awaiting_second_review" ? "second" : img.status === "disputed" ? "dispute"
+    : ["pending_review", "uncertain"].includes(img.status) ? "first" : "done";
+  const first = (img.reviews || []).filter(r => r.stage === 1).slice(-1)[0];
+  m.innerHTML = `<h1>Photo #${img.id} ${statusPill(img.status)} ${img.tiger_code ? `→ <a href="#/tiger/${img.tiger_id}">${esc(img.tiger_code)}</a>` : ""}</h1>
+  <div class="grid g2" style="grid-template-columns:5fr 6fr">
+  <div>
+    <div class="card"><h3>Photo being identified</h3>
+      <img class="full" src="${imgUrl(img.id, img.crop_box ? "crop" : "display")}" alt="">
+      <p class="row small">${img.is_night_ir ? pill("night / infrared", "ir") : pill("day")} ${qpill(img.quality_grade)} ${pill("side: " + img.viewpoint)}
+      ${can("set_crop") && ["pending_review", "uncertain", "needs_crop", "failed"].includes(img.status) ? `<a href="#/crop/${img.id}">change crop / side</a>` : ""}</p>
+      ${(q.problems || []).length ? `<div class="notice ${img.quality_grade === "poor" ? "bad" : "warn"}">${q.problems.map(esc).join("; ")}</div>` : ""}
+      ${img.processing_error ? `<div class="notice bad">${esc(img.processing_error)}</div>` : ""}
+      <details><summary class="small">Full frame and metadata</summary><img class="full" src="${imgUrl(img.id, "display")}" alt="">
+      <div class="kv small" style="margin-top:8px">
+       <div>Camera / grid</div><div>${esc(img.camera_id)} / ${esc(img.grid_id || "—")}</div>
+       <div>Captured</div><div>${fmt(img.captured_at)} <span class="muted">(${esc(img.captured_at_source)})</span></div>
+       <div>Range / beat</div><div>${esc(img.range_name || "—")} / ${esc(img.beat || "—")}</div>
+       <div>Location</div><div>${esc(img.location_name || "—")} ${img.lat !== undefined ? `<span class="mono">${img.lat}, ${img.lon}</span>` : (img.gps_restricted ? `<span class="muted">(GPS restricted)</span>` : "")}</div>
+       <div>File</div><div>${esc(img.original_filename)} · ${img.width}×${img.height}</div>
+       <div>SHA-256</div><div class="mono">${img.sha256}</div>
+       <div>Quality</div><div>sharpness ${q.sharpness ?? "—"}, brightness ${q.brightness ?? "—"}, contrast ${q.contrast ?? "—"}, ${q.width ?? "?"}×${q.height ?? "?"}px crop, ${img.keypoint_count ?? 0} stripe points</div>
+      </div>${can("download_original") ? `<p><a class="btn" href="${imgUrl(img.id, "original")}">Download original</a> <button id="chk">Verify checksum</button></p>` : ""}</details>
+    </div>
+    ${decisionPanel(img, mode, first, cands, tigersList)}
+    ${(img.reviews || []).length ? `<div class="card"><h3>Review history</h3><table><tr><th>Stage</th><th>Decision</th><th>By</th><th>When</th><th>Reason</th></tr>
+      ${img.reviews.map(r => `<tr><td>${["", "1st", "2nd", "resolution"][r.stage]}</td><td>${esc(r.decision)}${r.agrees === false ? " " + pill("disagreed", "poor") : r.agrees ? " " + pill("agreed", "good") : ""}${r.tiger_id ? " · " + esc(tigerCode(tigersList, r.tiger_id)) : ""}</td><td>${esc(r.reviewer)}</td><td>${fmt(r.at)}</td><td>${esc(r.reason || "")}</td></tr>`).join("")}</table></div>` : ""}
+  </div>
+  <div>
+    <div class="notice"><b>Suggested matches only.</b> The scores count stripe points that line up between the two photos. They help you choose what to compare. They are not proof of identity. Compare the stripes yourself.</div>
+    ${img.viewpoint === "unknown" ? `<div class="notice warn">Body side unknown: compared against all sides. Set the side before deciding.</div>` : ""}
+    ${cands.length ? cands.map(c => candCard(img, c)).join("") : `<div class="card"><p>No similar tiger found among verified ${esc(img.viewpoint)}-side photos.${tigersList.length ? "" : " The database has no tigers yet."}</p></div>`}
+    ${peers.length ? `<div class="card"><h3>Similar photos still waiting for review</h3><p class="small muted">These may be the same animal. Review them together so one tiger does not get two IDs.</p>
+      <div class="thumbs">${peers.map(p => `<a class="thumb" href="#/review/${p.image_id}"><img src="${imgUrl(p.image_id, "crop")}" alt=""><div>#${p.image_id} ${pill(p.inliers + " pts", p.band)}</div></a>`).join("")}</div></div>` : ""}
+  </div></div>`;
+  wireReview(img, mode, first);
+  $$("[data-show]").forEach(b => b.addEventListener("click", () => {
+    const fig = $(`#vis-${b.dataset.show}`); fig.hidden = !fig.hidden;
+    if (!fig.dataset.loaded) { fig.innerHTML = `<img class="full" src="/api/images/${img.id}/compare/${b.dataset.show}" alt="matching stripe points">`; fig.dataset.loaded = 1; }
+  }));
+  const chk = $("#chk"); if (chk) chk.addEventListener("click", guard(async () => {
+    const r = await api(`/api/images/${img.id}/verify-checksum`); toast(r.ok ? "Original file matches its SHA-256 checksum" : "CHECKSUM MISMATCH - report to admin", !r.ok);
+  }));
+}
+const tigerCode = (list, id) => (list.find(t => t.id === id) || {}).code || `tiger ${id}`;
+
+function candCard(img, c) {
+  return `<div class="cand" data-cand="${c.tiger_id}"><div class="row" style="justify-content:space-between">
+   <div><span class="ai-label">Suggestion ${c.rank}</span> <b style="font-size:17px"><a href="#/tiger/${c.tiger_id}">${esc(c.tiger_code)}</a></b> ${esc(c.tiger_name || "")}
+   ${c.tiger_status === "provisional" ? pill("provisional", "prov") : ""}</div>
+   <div>${pill(c.inliers + " matching points · " + c.band, c.band)} ${c.embedding_similarity != null ? pill("embedding " + c.embedding_similarity) : ""}</div></div>
+   <div class="pair" style="margin-top:8px"><figure style="margin:0"><img src="${imgUrl(img.id, "crop")}" alt=""><figcaption>This photo · ${esc(img.viewpoint)} ${img.is_night_ir ? "· IR" : ""}</figcaption></figure>
+   <figure style="margin:0"><img src="${imgUrl(c.ref_image_id, "crop")}" alt=""><figcaption>${esc(c.tiger_code)} photo #${c.ref_image_id} · ${esc(c.ref_viewpoint)} ${c.ref_night_ir ? "· IR" : ""} · best of ${c.refs_compared} compared</figcaption></figure></div>
+   <p class="row"><button data-show="${c.ref_image_id}">Show matching stripe points</button>
+   ${["pending_review", "uncertain"].includes(img.status) && can("review") ? `<button class="ok" data-pick="${c.tiger_id}">This is ${esc(c.tiger_code)}</button>` : ""}</p>
+   <div id="vis-${c.ref_image_id}" hidden></div></div>`;
+}
+
+function tigerOptions(list, sel) {
+  return `<option value="">— choose tiger —</option>` + list.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.code)} ${esc(t.name || "")} ${t.status === "provisional" ? "(provisional)" : ""}</option>`).join("");
+}
+
+function decisionPanel(img, mode, first, cands, tigersList) {
+  if (!can("review") && !can("resolve_dispute")) return "";
+  if (mode === "first" && can("review")) return `<div class="card" id="dp"><h3>Your decision</h3>
+    <label><input type="checkbox" id="species" checked style="width:auto"> The animal in the photo is a tiger</label>
+    <label>Body side</label><select id="vpsel">${["left", "right", "front", "unknown"].map(v => `<option ${v === img.viewpoint ? "selected" : ""}>${v}</option>`).join("")}</select>
+    <div class="row" style="margin-top:10px">
+      <button class="ok" data-d="confirmed_match">Confirmed match</button><button class="primary" data-d="new_tiger">New tiger</button>
+      <button class="warn" data-d="uncertain">Uncertain</button><button class="bad" data-d="rejected">Reject photo</button></div>
+    <div id="dx" style="margin-top:10px">
+      <div data-for="confirmed_match" hidden><label>Tiger</label><select id="tsel">${tigerOptions(tigersList, cands[0] && cands[0].tiger_id)}</select></div>
+      <div data-for="new_tiger" hidden class="grid g3"><div><label>Name / local code</label><input id="nt_name"></div>
+        <div><label>Sex</label><select id="nt_sex"><option>unknown</option><option>male</option><option>female</option></select></div>
+        <div><label>Age class</label><select id="nt_age"><option>unknown</option><option>cub</option><option>subadult</option><option>adult</option></select></div>
+        <p class="small muted" style="grid-column:1/-1">The new ID is provisional until a second biologist agrees.</p></div>
+      ${img.quality_grade === "poor" ? `<div><label>Quality is poor. To identify anyway, give a reason (otherwise reject the photo):</label><input id="qo"></div>` : ""}
+      <label>Reason / notes (required for uncertain, reject, new flank, or overruling a strong suggestion)</label><textarea id="reason"></textarea>
+      <p><button class="primary" id="submit" disabled>Submit decision</button></p></div></div>`;
+  if (mode === "second" && can("review")) {
+    const mine = first && first.reviewer_username === ME.user.username;
+    return `<div class="card" id="dp"><h3>Second review</h3>
+    <p>First reviewer <b>${esc(first.reviewer)}</b> decided <b>${esc(first.decision)}</b>${first.tiger_id ? ` → <b>${esc(tigerCode(tigersList, first.tiger_id))}</b>` : ""}${first.reason ? `: “${esc(first.reason)}”` : ""}.</p>
+    ${mine ? `<div class="notice warn">You made the first review. Another biologist must do the second review.</div>` : `
+    <div class="row"><button class="ok" id="agree">I agree</button><button class="bad" id="disagree">I disagree</button></div>
+    <div id="dis" hidden><label>What do you think it is?</label><select id="altd"><option value="uncertain">Uncertain</option><option value="confirmed_match">A different known tiger</option><option value="new_tiger">A new tiger</option><option value="rejected">Should be rejected</option></select>
+    <select id="altt" style="margin-top:6px">${tigerOptions(tigersList)}</select>
+    <label>Reason (required)</label><textarea id="dreason"></textarea><p><button class="bad" id="dsend">Record disagreement</button></p></div>`}</div>`;
+  }
+  if (mode === "dispute" && can("resolve_dispute")) return `<div class="card" id="dp"><h3>Resolve dispute</h3>
+    <p class="small muted">Both reviews stay on record. Your resolution is the final decision.</p>
+    <select id="rd"><option value="confirmed_match">Confirmed match</option><option value="new_tiger">New tiger</option><option value="uncertain">Uncertain</option><option value="rejected">Rejected</option></select>
+    <select id="rt" style="margin-top:6px">${tigerOptions(tigersList, img.tiger_id)}</select>
+    <label>Reason (required)</label><textarea id="rreason"></textarea><p><button class="primary" id="rsend">Resolve</button></p></div>`;
+  if (mode === "dispute") return `<div class="card"><p>Reviewers disagree. An administrator will resolve it.</p></div>`;
+  return "";
+}
+
+function wireReview(img, mode, first) {
+  const after = async () => { toast("Decision recorded"); await nav(); const q = await api(`/api/review/queue?kind=${mode === "second" ? "second" : "first"}`); const n = q.find(r => r.id !== img.id && !r.mine); location.hash = n ? `#/review/${n.id}` : `#/review/${img.id}`; if (!n) route(); };
+  if (mode === "first" && $("#dp")) {
+    let d = null;
+    const pick = v => { d = v; $$("[data-d]").forEach(b => b.classList.toggle("sel", b.dataset.d === v)); $$("[data-for]").forEach(x => x.hidden = x.dataset.for !== v); $("#submit").disabled = false; };
+    $$("[data-d]").forEach(b => b.addEventListener("click", () => pick(b.dataset.d)));
+    $$("[data-pick]").forEach(b => b.addEventListener("click", () => { pick("confirmed_match"); $("#tsel").value = b.dataset.pick; $("#dp").scrollIntoView({ behavior: "smooth" }); }));
+    $("#submit").addEventListener("click", guard(async () => {
+      const body = { decision: d, viewpoint: $("#vpsel").value, reason: $("#reason").value, species_confirmed_tiger: $("#species").checked };
+      if (d === "confirmed_match") { body.tiger_id = +$("#tsel").value; if (!body.tiger_id) throw new Error("Choose the tiger"); }
+      if (d === "new_tiger") body.new_tiger = { name: $("#nt_name").value, sex: $("#nt_sex").value, age_class: $("#nt_age").value };
+      if ($("#qo")) body.quality_override_reason = $("#qo").value;
+      await api(`/api/images/${img.id}/review`, { method: "POST", json: body }); await after();
+    }));
+  }
+  if (mode === "second" && $("#agree")) {
+    $("#agree").addEventListener("click", guard(async () => { await api(`/api/images/${img.id}/second-review`, { method: "POST", json: { agree: true } }); await after(); }));
+    $("#disagree").addEventListener("click", () => $("#dis").hidden = false);
+    $("#dsend").addEventListener("click", guard(async () => {
+      await api(`/api/images/${img.id}/second-review`, { method: "POST", json: { agree: false, decision: $("#altd").value, tiger_id: +$("#altt").value || null, reason: $("#dreason").value } }); await after();
+    }));
+  }
+  if (mode === "dispute" && $("#rsend")) $("#rsend").addEventListener("click", guard(async () => {
+    await api(`/api/images/${img.id}/resolve`, { method: "POST", json: { decision: $("#rd").value, tiger_id: +$("#rt").value || null, reason: $("#rreason").value } });
+    toast("Resolved"); route();
+  }));
+}
+
+/* ------------------------------------------------------------------ tigers */
+async function tigers(m) {
+  const list = await api("/api/tigers");
+  m.innerHTML = `<h1>Tigers (${list.length})</h1>
+  <input id="flt" placeholder="Search ID or name" style="max-width:320px;margin-bottom:12px">
+  <div class="thumbs" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">${list.map(t => `<a class="thumb" data-s="${esc((t.code + " " + (t.name || "")).toLowerCase())}" href="#/tiger/${t.id}">
+   <div class="pair" style="padding:6px">${["left", "right"].map(s => t.reference_images[s] ? `<img src="${imgUrl(t.reference_images[s], "crop")}" alt="" style="height:90px;object-fit:cover">` : `<div class="muted small" style="height:90px;display:flex;align-items:center;justify-content:center;background:#f1eee8;border-radius:6px">no ${s} flank</div>`).join("")}</div>
+   <div><b style="font-size:16px">${esc(t.code)}</b> ${esc(t.name || "")} ${t.status === "provisional" ? pill("provisional", "prov") : ""}<br>
+   ${esc(t.sex)} · ${esc(t.age_class)} · ${t.detections} detections (L ${t.left_count} / R ${t.right_count})<br>
+   <span class="muted">${fmtD(t.first_seen)} – ${fmtD(t.last_seen)}</span></div></a>`).join("")}</div>`;
+  $("#flt").addEventListener("input", e => { const v = e.target.value.toLowerCase(); $$("[data-s]").forEach(x => x.hidden = !x.dataset.s.includes(v)); });
+}
+
+async function tigerView(m, id) {
+  const t = await api(`/api/tigers/${id}`);
+  const side = s => t.images.filter(i => i.viewpoint === s && ["confirmed", "new_tiger"].includes(i.status));
+  const gallery = imgs => imgs.length ? `<div class="thumbs">${imgs.map(i => `<a class="thumb" href="#/review/${i.id}"><img src="${imgUrl(i.id, "crop")}" alt="">
+     <div>#${i.id} ${i.is_reference ? pill("reference", "good") : ""} ${i.is_night_ir ? pill("IR", "ir") : ""}<br>${fmt(i.captured_at)}<br>${esc(i.camera_id)} · ${esc(i.beat || "")}</div></a>`).join("")}</div>` : `<p class="muted small">None yet.</p>`;
+  const pending = t.images.filter(i => !["confirmed", "new_tiger"].includes(i.status));
+  m.innerHTML = `<h1>${esc(t.code)} ${esc(t.name || "")} ${t.status !== "active" ? pill(t.status, "prov") : ""}</h1>
+  ${t.merged_into_id ? `<div class="notice warn">Merged into <a href="#/tiger/${t.merged_into_id}">another profile</a>.</div>` : ""}
+  <div class="grid g2"><div class="card"><div class="kv">
+   <div>Tiger ID</div><div><b>${esc(t.code)}</b></div><div>Name / local code</div><div>${esc(t.name || "—")}</div>
+   <div>Sex</div><div>${esc(t.sex)}</div><div>Age class</div><div>${esc(t.age_class)}</div>
+   <div>First detection</div><div>${fmt(t.first_seen)}</div><div>Latest detection</div><div>${fmt(t.last_seen)}</div>
+   <div>Verified detections</div><div>${t.detections}</div><div>Notes</div><div>${esc(t.notes || "—")}</div>
+   ${t.merged_from.length ? `<div>Merged from</div><div>${t.merged_from.map(x => esc(x.code)).join(", ")}</div>` : ""}</div>
+   ${can("edit_tiger") ? `<details style="margin-top:10px"><summary>Edit profile</summary><form id="ef" class="grid g2">
+     <div><label>Name / local code</label><input name="name" value="${esc(t.name || "")}"></div>
+     <div><label>Sex</label><select name="sex">${["unknown", "male", "female"].map(v => `<option ${v === t.sex ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+     <div><label>Age class</label><select name="age_class">${["unknown", "cub", "subadult", "adult"].map(v => `<option ${v === t.age_class ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+     <div><label>Notes</label><input name="notes" value="${esc(t.notes || "")}"></div><div><button class="primary">Save</button></div></form></details>` : ""}
+   ${can("merge_tiger") && t.status !== "merged" ? `<details style="margin-top:10px"><summary>Merge into another tiger (admin)</summary>
+     <p class="small muted">Use when two profiles turn out to be one animal, for example its left and right flanks were created separately and are now confirmed together.</p>
+     <select id="mt">${(await api("/api/tigers")).filter(x => x.id !== t.id).map(x => `<option value="${x.id}">${esc(x.code)} ${esc(x.name || "")}</option>`).join("")}</select>
+     <label>Reason (required)</label><input id="mr"><p><button class="bad" id="mgo">Merge ${esc(t.code)} into selected</button></p></details>` : ""}
+  </div>
+  <div class="card"><h3>Injuries and identifying marks</h3>
+   ${t.marks.length ? `<ul>${t.marks.map(k => `<li><b>${esc(k.kind)}</b>: ${esc(k.description)} <span class="muted small">${fmtD(k.observed_on)}${k.image_id ? ` · photo <a href="#/review/${k.image_id}">#${k.image_id}</a>` : ""}</span></li>`).join("")}</ul>` : `<p class="muted">None recorded.</p>`}
+   ${can("edit_tiger") ? `<form id="mf" class="grid g3"><div><label>Kind</label><select name="kind"><option>injury</option><option>scar</option><option>ear_notch</option><option>tail</option><option>other</option></select></div>
+     <div><label>Seen on</label><input type="date" name="observed_on"></div><div><label>Photo #</label><input name="image_id" inputmode="numeric"></div>
+     <div style="grid-column:1/-1"><label>Description</label><input name="description" required></div><div><button>Add mark</button></div></form>` : ""}
+  </div></div>
+  <div class="grid g2"><div class="card"><h3>Left flank</h3>${gallery(side("left"))}</div><div class="card"><h3>Right flank</h3>${gallery(side("right"))}</div></div>
+  ${side("front").length ? `<div class="card"><h3>Front</h3>${gallery(side("front"))}</div>` : ""}
+  ${pending.length ? `<div class="card"><h3>Awaiting verification</h3>${gallery(pending)}</div>` : ""}
+  <div class="card"><h3>Range and beat history</h3><table><tr><th>Range</th><th>Beat</th><th>Detections</th><th>First</th><th>Last</th><th>Cameras</th></tr>
+   ${t.range_beat_history.map(r => `<tr><td>${esc(r.range)}</td><td>${esc(r.beat)}</td><td>${r.detections}</td><td>${fmt(r.first)}</td><td>${fmt(r.last)}</td><td>${r.cameras.map(esc).join(", ")}</td></tr>`).join("")}</table></div>
+  <div class="card"><h3>Detection history</h3><table><tr><th>Photo</th><th>Date</th><th>Side</th><th>Camera / grid</th><th>Range / beat</th><th>Status</th></tr>
+   ${t.images.map(i => `<tr><td><a href="#/review/${i.id}">#${i.id}</a></td><td>${fmt(i.captured_at)}</td><td>${esc(i.viewpoint)} ${i.is_night_ir ? "(IR)" : ""}</td><td>${esc(i.camera_id)} / ${esc(i.grid_id || "")}</td><td>${esc(i.range_name || "")} / ${esc(i.beat || "")}</td><td>${statusPill(i.status)}</td></tr>`).join("")}</table></div>
+  <div class="card"><h3>Verification and approval history</h3><table><tr><th>Photo</th><th>Stage</th><th>Decision</th><th>Officer</th><th>When</th><th>Reason</th></tr>
+   ${t.approval_history.map(r => `<tr><td><a href="#/review/${r.image_id}">#${r.image_id}</a></td><td>${["", "1st", "2nd", "resolution"][r.stage]}</td><td>${esc(r.decision)} ${r.agrees === false ? pill("disagreed", "poor") : r.agrees ? pill("agreed", "good") : ""}</td><td>${esc(r.reviewer)}</td><td>${fmt(r.at)}</td><td>${esc(r.reason || "")}</td></tr>`).join("")}</table>
+   ${t.profile_history.length ? `<h3>Profile changes</h3><table>${t.profile_history.map(a => `<tr><td>${fmt(a.at)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td class="mono">${esc(JSON.stringify(a.detail))}</td></tr>`).join("")}</table>` : ""}</div>`;
+  const ef = $("#ef"); if (ef) ef.addEventListener("submit", guard(async e => { e.preventDefault(); await api(`/api/tigers/${t.id}`, { method: "PATCH", json: Object.fromEntries(new FormData(ef)) }); toast("Saved"); route(); }));
+  const mf = $("#mf"); if (mf) mf.addEventListener("submit", guard(async e => {
+    e.preventDefault(); const o = Object.fromEntries(new FormData(mf)); o.image_id = o.image_id ? +o.image_id : null; o.observed_on = o.observed_on || null;
+    await api(`/api/tigers/${t.id}/marks`, { method: "POST", json: o }); toast("Mark added"); route();
+  }));
+  const mg = $("#mgo"); if (mg) mg.addEventListener("click", guard(async () => {
+    await api(`/api/tigers/${t.id}/merge`, { method: "POST", json: { into_tiger_id: +$("#mt").value, reason: $("#mr").value } }); toast("Merged"); location.hash = `#/tiger/${$("#mt").value}`;
+  }));
+}
+
+/* ------------------------------------------------------------------ photos browser */
+async function images(m) {
+  const p = new URLSearchParams(location.hash.split("?")[1] || "");
+  m.innerHTML = `<h1>Photos</h1><form id="f" class="card grid g4">
+   <div><label>Status</label><select name="status"><option value="">Any</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
+   <div><label>Camera ID</label><input name="camera_id"></div><div><label>Range</label><input name="range_name"></div><div><label>Beat</label><input name="beat"></div>
+   <div><label>Side</label><select name="viewpoint"><option value="">Any</option><option>left</option><option>right</option><option>front</option><option>unknown</option></select></div>
+   <div><label>Day / night</label><select name="night_ir"><option value="">Any</option><option value="false">Day</option><option value="true">Night / IR</option></select></div>
+   <div><label>From</label><input type="date" name="date_from"></div><div><label>To</label><input type="date" name="date_to"></div>
+   <div><label>Search (file name, SHA-256)</label><input name="q"></div><div><label>&nbsp;</label><button class="primary">Filter</button></div></form><div id="res"></div>`;
+  const f = $("#f");
+  const load = async () => {
+    const qs = new URLSearchParams([...new FormData(f)].filter(([, v]) => v));
+    const r = await api(`/api/images?${qs}`);
+    $("#res").innerHTML = `<p class="muted">${r.total} photo(s)</p><div class="thumbs">${r.items.map(i => `<a class="thumb" href="#/${i.status === "needs_crop" ? "crop" : "review"}/${i.id}"><img loading="lazy" src="${imgUrl(i.id, "thumb")}" alt="">
+     <div><b>#${i.id}</b> ${i.tiger_code ? esc(i.tiger_code) : ""} ${statusPill(i.status)}<br>${fmt(i.captured_at)} · ${esc(i.camera_id)} ${i.is_night_ir ? pill("IR", "ir") : ""}</div></a>`).join("")}</div>`;
+  };
+  f.addEventListener("submit", guard(async e => { e.preventDefault(); await load(); }));
+  for (const [k, v] of p) if (f.elements[k]) f.elements[k].value = v;
+  await load();
+}
+
+/* ------------------------------------------------------------------ admin */
+async function auditView(m) {
+  const [rows, v] = await Promise.all([api("/api/audit?limit=500"), api("/api/audit/verify")]);
+  m.innerHTML = `<h1>Audit log</h1>
+  <div class="notice ${v.ok ? "ok" : "bad"}">${v.ok ? `Hash chain intact: ${v.rows_checked} entries checked, none altered or removed.` : `TAMPERING DETECTED at entry ${v.broken_at_id}. Report immediately.`}</div>
+  <p><button id="vo">Re-check all original files against their SHA-256</button> <span id="vor"></span></p>
+  <div class="card"><table><tr><th>#</th><th>When</th><th>User</th><th>Action</th><th>Record</th><th>Detail</th><th>IP</th></tr>
+  ${rows.map(a => `<tr><td>${a.id}</td><td>${fmt(a.at)}</td><td>${esc(a.user)}</td><td>${esc(a.action)}</td><td>${a.entity === "image" && a.entity_id ? `<a href="#/review/${a.entity_id}">photo #${a.entity_id}</a>` : a.entity === "tiger" ? `<a href="#/tiger/${a.entity_id}">tiger ${a.entity_id}</a>` : esc(a.entity + " " + (a.entity_id || ""))}</td><td class="mono">${esc(JSON.stringify(a.detail || ""))}</td><td class="small">${esc(a.ip || "")}</td></tr>`).join("")}</table></div>`;
+  $("#vo").addEventListener("click", guard(async () => { $("#vor").textContent = "Checking…"; const r = await api("/api/admin/verify-originals", { method: "POST" }); $("#vor").textContent = r.failed.length ? `${r.failed.length} of ${r.checked} files MISSING OR CHANGED` : `All ${r.checked} originals intact.`; }));
+}
+
+async function usersView(m) {
+  const list = await api("/api/users");
+  m.innerHTML = `<h1>Users</h1><div class="card"><table><tr><th>Username</th><th>Name</th><th>Designation</th><th>Role</th><th>Active</th><th></th></tr>
+   ${list.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${esc(u.designation || "")}</td>
+   <td><select data-role="${u.id}">${["admin", "operator", "biologist", "viewer"].map(r => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+   <td><input type="checkbox" data-act="${u.id}" ${u.is_active ? "checked" : ""} style="width:auto"></td><td><button data-pw="${u.id}">Reset password</button></td></tr>`).join("")}</table></div>
+   <form id="nu" class="card grid g3"><h3 style="grid-column:1/-1">Add user</h3>
+   <div><label>Username</label><input name="username" required></div><div><label>Full name</label><input name="full_name" required></div>
+   <div><label>Designation</label><input name="designation"></div>
+   <div><label>Role</label><select name="role"><option>operator</option><option>biologist</option><option>viewer</option><option>admin</option></select></div>
+   <div><label>Initial password (min 10)</label><input name="password" type="password" required minlength="10"></div><div><label>&nbsp;</label><button class="primary">Create</button></div></form>
+   <div class="card small muted">Roles: <b>admin</b> manages users, resolves disputes, merges and archives; <b>biologist</b> verifies identities and sees GPS;
+   <b>operator</b> uploads and crops; <b>viewer</b> read-only, no GPS, no originals.</div>`;
+  $$("[data-role]").forEach(s => s.addEventListener("change", guard(async () => { await api(`/api/users/${s.dataset.role}`, { method: "PATCH", json: { role: s.value } }); toast("Role changed"); })));
+  $$("[data-act]").forEach(c => c.addEventListener("change", guard(async () => { await api(`/api/users/${c.dataset.act}`, { method: "PATCH", json: { is_active: c.checked } }); toast(c.checked ? "Enabled" : "Disabled"); })));
+  $$("[data-pw]").forEach(b => b.addEventListener("click", guard(async () => {
+    const row = b.closest("tr"); if ($("input[type=password]", row)) return;
+    b.insertAdjacentHTML("afterend", ` <input type="password" placeholder="new password" style="width:160px"> <button>Set</button>`);
+    const inp = b.nextElementSibling, set = inp.nextElementSibling;
+    set.addEventListener("click", guard(async () => { await api(`/api/users/${b.dataset.pw}`, { method: "PATCH", json: { password: inp.value } }); toast("Password reset"); route(); }));
+  })));
+  $("#nu").addEventListener("submit", guard(async e => { e.preventDefault(); await api("/api/users", { method: "POST", json: Object.fromEntries(new FormData(e.target)) }); toast("User created"); route(); }));
+}
+
+boot();

@@ -1,0 +1,230 @@
+"""Database schema (PostgreSQL + PostGIS).
+
+Design rules taken from the ATR specification:
+* Nothing is hard-deleted: rows carry archived_at / archived_by / archive_reason.
+* Every original file has a SHA-256 checksum, unique across the whole repository.
+* GPS is stored as a PostGIS geography point and only serialised for roles allowed to see it.
+* Left and right flank images stay separate; a tiger's left and right sets are only linked
+  by an explicit, reviewed merge.
+* Identity is never set by the software. ImageAssignment rows are created by reviewers.
+"""
+from __future__ import annotations
+
+import enum
+from datetime import datetime
+
+from geoalchemy2 import Geography
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+class Role(str, enum.Enum):
+    admin = "admin"
+    operator = "operator"  # data-entry operator
+    biologist = "biologist"  # verifier
+    viewer = "viewer"
+
+
+class Viewpoint(str, enum.Enum):
+    left = "left"
+    right = "right"
+    front = "front"
+    unknown = "unknown"
+
+
+class ImageStatus(str, enum.Enum):
+    processing = "processing"
+    needs_crop = "needs_crop"  # no tiger box found; operator/biologist must draw it
+    pending_review = "pending_review"
+    awaiting_second_review = "awaiting_second_review"
+    disputed = "disputed"  # two reviewers disagreed; admin or senior biologist resolves
+    confirmed = "confirmed"  # identity verified (one or two people, per settings)
+    new_tiger = "new_tiger"  # verified as a new individual (always two people)
+    uncertain = "uncertain"
+    rejected = "rejected"
+    failed = "failed"
+
+
+class Decision(str, enum.Enum):
+    confirmed_match = "confirmed_match"
+    new_tiger = "new_tiger"
+    uncertain = "uncertain"
+    rejected = "rejected"
+
+
+class TigerStatus(str, enum.Enum):
+    provisional = "provisional"  # created by first reviewer, waiting for a second
+    active = "active"
+    merged = "merged"
+    archived = "archived"
+
+
+class SoftDelete:
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    archived_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    archive_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    full_name: Mapped[str] = mapped_column(String(200))
+    designation: Mapped[str | None] = mapped_column(String(200))
+    role: Mapped[Role] = mapped_column(Enum(Role, name="role"))
+    password_hash: Mapped[str] = mapped_column(String(200))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Tiger(SoftDelete, Base):
+    __tablename__ = "tigers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True, index=True)  # ATR-T-001
+    seq: Mapped[int] = mapped_column(Integer, unique=True)
+    name: Mapped[str | None] = mapped_column(String(120))  # name or local code
+    sex: Mapped[str] = mapped_column(String(16), default="unknown")  # male/female/unknown
+    age_class: Mapped[str] = mapped_column(String(16), default="unknown")  # cub/subadult/adult/unknown
+    status: Mapped[TigerStatus] = mapped_column(Enum(TigerStatus, name="tiger_status"), default=TigerStatus.provisional)
+    merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("tigers.id"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    marks: Mapped[list[Mark]] = relationship(back_populates="tiger", order_by="Mark.id")
+
+
+class Mark(SoftDelete, Base):
+    """Injury or identifying mark recorded on a tiger profile."""
+
+    __tablename__ = "marks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tiger_id: Mapped[int] = mapped_column(ForeignKey("tigers.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(32))  # injury / scar / ear_notch / tail / other
+    description: Mapped[str] = mapped_column(Text)
+    observed_on: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    image_id: Mapped[int | None] = mapped_column(ForeignKey("images.id"))
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    tiger: Mapped[Tiger] = relationship(back_populates="marks")
+
+
+class Image(SoftDelete, Base):
+    __tablename__ = "images"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    phash: Mapped[int | None] = mapped_column(BigInteger, index=True)  # 64-bit dHash for near-duplicates
+    near_duplicate_of_id: Mapped[int | None] = mapped_column(ForeignKey("images.id"))
+    original_filename: Mapped[str] = mapped_column(String(300))
+    original_path: Mapped[str] = mapped_column(String(500))  # relative to data_dir, read-only file
+    file_size: Mapped[int] = mapped_column(BigInteger)
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+
+    # Field metadata
+    camera_id: Mapped[str] = mapped_column(String(64), index=True)
+    grid_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    captured_at_source: Mapped[str] = mapped_column(String(16), default="form")  # form / exif
+    range_name: Mapped[str | None] = mapped_column(String(120), index=True)
+    beat: Mapped[str | None] = mapped_column(String(120), index=True)
+    location_name: Mapped[str | None] = mapped_column(String(200))
+    location = mapped_column(Geography(geometry_type="POINT", srid=4326), nullable=True)  # restricted
+    viewpoint: Mapped[Viewpoint] = mapped_column(Enum(Viewpoint, name="viewpoint"), default=Viewpoint.unknown)
+    viewpoint_source: Mapped[str] = mapped_column(String(16), default="operator")
+    session_label: Mapped[str | None] = mapped_column(String(120))  # e.g. survey cycle "Phase IV 2026"
+    notes: Mapped[str | None] = mapped_column(Text)
+
+    # Processing results (computed on a copy, never on the original)
+    status: Mapped[ImageStatus] = mapped_column(Enum(ImageStatus, name="image_status"), default=ImageStatus.processing, index=True)
+    crop_box: Mapped[list | None] = mapped_column(JSON)  # [x, y, w, h] in original pixels
+    crop_source: Mapped[str | None] = mapped_column(String(16))  # detector / manual / full
+    detector_confidence: Mapped[float | None] = mapped_column(Float)
+    info_strip: Mapped[list | None] = mapped_column(JSON)  # [top_px, bottom_px] masked camera data bars
+    quality: Mapped[dict | None] = mapped_column(JSON)
+    quality_grade: Mapped[str | None] = mapped_column(String(8))  # good / fair / poor
+    quality_override_reason: Mapped[str | None] = mapped_column(Text)
+    is_night_ir: Mapped[bool | None] = mapped_column(Boolean)
+    keypoint_count: Mapped[int | None] = mapped_column(Integer)
+    has_embedding: Mapped[bool] = mapped_column(Boolean, default=False)
+    candidates: Mapped[list | None] = mapped_column(JSON)  # top-5 suggestions, cached
+    processing_error: Mapped[str | None] = mapped_column(Text)
+
+    # Identity (set only through reviews)
+    tiger_id: Mapped[int | None] = mapped_column(ForeignKey("tigers.id"), index=True)
+    is_reference: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    tiger: Mapped[Tiger | None] = relationship(foreign_keys=[tiger_id])
+    reviews: Mapped[list[Review]] = relationship(back_populates="image", order_by="Review.id")
+
+
+class Review(Base):
+    """One reviewer's decision on one image. Never updated, only appended."""
+
+    __tablename__ = "reviews"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    image_id: Mapped[int] = mapped_column(ForeignKey("images.id"), index=True)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    stage: Mapped[int] = mapped_column(Integer)  # 1 = first review, 2 = second review, 3 = dispute resolution
+    decision: Mapped[Decision] = mapped_column(Enum(Decision, name="decision"))
+    tiger_id: Mapped[int | None] = mapped_column(ForeignKey("tigers.id"))
+    suggested_rank: Mapped[int | None] = mapped_column(Integer)  # rank of chosen tiger in AI list (None if not listed)
+    suggested_score: Mapped[float | None] = mapped_column(Float)
+    agrees_with_review_id: Mapped[int | None] = mapped_column(ForeignKey("reviews.id"))
+    agrees: Mapped[bool | None] = mapped_column(Boolean)
+    viewpoint: Mapped[str | None] = mapped_column(String(16))
+    species_confirmed_tiger: Mapped[bool] = mapped_column(Boolean, default=True)
+    reason: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    image: Mapped[Image] = relationship(back_populates="reviews")
+    reviewer: Mapped[User] = relationship()
+
+
+class AuditLog(Base):
+    """Append-only, hash-chained audit trail. UPDATE/DELETE are blocked by a database trigger."""
+
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    username: Mapped[str | None] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    entity: Mapped[str] = mapped_column(String(32))
+    entity_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    detail: Mapped[dict | None] = mapped_column(JSON)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    prev_hash: Mapped[str] = mapped_column(String(64))
+    row_hash: Mapped[str] = mapped_column(String(64))
+
+
+class Counter(Base):
+    """Monotonic counters, e.g. next tiger number. Codes are never reused."""
+
+    __tablename__ = "counters"
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[int] = mapped_column(Integer, default=0)
+
+
+__all__ = [
+    "AuditLog", "Counter", "Decision", "Image", "ImageStatus", "Mark", "Review", "Role",
+    "Tiger", "TigerStatus", "User", "Viewpoint", "UniqueConstraint",
+]

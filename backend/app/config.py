@@ -1,0 +1,74 @@
+"""Runtime settings, read from environment variables (see deploy/.env.example)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _bool(name: str, default: bool) -> bool:
+    v = os.environ.get(name)
+    if v is None:
+        return default
+    return v.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass
+class Settings:
+    database_url: str = field(
+        default_factory=lambda: os.environ.get(
+            "ATR_DATABASE_URL", "postgresql+psycopg://atr:atrdev@localhost:5432/atr"
+        )
+    )
+    # Root of the image repository. Originals are written once and made read-only.
+    data_dir: Path = field(default_factory=lambda: Path(os.environ.get("ATR_DATA_DIR", "./data")).resolve())
+    secret_key: str = field(default_factory=lambda: os.environ.get("ATR_SECRET_KEY", "change-me-in-production"))
+    token_hours: int = field(default_factory=lambda: int(os.environ.get("ATR_TOKEN_HOURS", "10")))
+    cookie_secure: bool = field(default_factory=lambda: _bool("ATR_COOKIE_SECURE", False))
+
+    # Camera clocks are local time; times without a zone are read in this zone.
+    timezone: str = field(default_factory=lambda: os.environ.get("ATR_TIMEZONE", "Asia/Kolkata"))
+
+    # Tiger ID format, e.g. ATR-T-001
+    tiger_id_prefix: str = field(default_factory=lambda: os.environ.get("ATR_TIGER_ID_PREFIX", "ATR-T-"))
+    tiger_id_digits: int = field(default_factory=lambda: int(os.environ.get("ATR_TIGER_ID_DIGITS", "3")))
+
+    # Two-person verification. New tigers always need a second biologist.
+    second_review_for_matches: bool = field(default_factory=lambda: _bool("ATR_SECOND_REVIEW_FOR_MATCHES", True))
+
+    # Matching engine: "sift" (default, no training needed) or "sift+embedding"
+    matcher: str = field(default_factory=lambda: os.environ.get("ATR_MATCHER", "sift"))
+    embedding_model: str = field(
+        default_factory=lambda: os.environ.get("ATR_EMBEDDING_MODEL", "hf-hub:BVRA/MegaDescriptor-L-384")
+    )
+    detector: str = field(default_factory=lambda: os.environ.get("ATR_DETECTOR", "none"))  # none | megadetector
+    max_refs_per_tiger_side: int = field(default_factory=lambda: int(os.environ.get("ATR_MAX_REFS", "12")))
+
+    # Quality gates (see pipeline/quality.py). Values tuned on synthetic data; re-tune on ATR photos.
+    min_crop_side_px: int = field(default_factory=lambda: int(os.environ.get("ATR_MIN_CROP_SIDE", "200")))
+    blur_poor: float = field(default_factory=lambda: float(os.environ.get("ATR_BLUR_POOR", "40")))
+    blur_fair: float = field(default_factory=lambda: float(os.environ.get("ATR_BLUR_FAIR", "120")))
+    dark_poor: float = field(default_factory=lambda: float(os.environ.get("ATR_DARK_POOR", "35")))
+    contrast_poor: float = field(default_factory=lambda: float(os.environ.get("ATR_CONTRAST_POOR", "18")))
+
+    # Match score bands (RANSAC inliers). Only labels for the reviewer, never a decision.
+    strong_inliers: int = field(default_factory=lambda: int(os.environ.get("ATR_STRONG_INLIERS", "40")))
+    moderate_inliers: int = field(default_factory=lambda: int(os.environ.get("ATR_MODERATE_INLIERS", "18")))
+
+    # Perceptual-hash distance (0-64) below which two photos are flagged as near-duplicates
+    near_dup_hamming: int = field(default_factory=lambda: int(os.environ.get("ATR_NEAR_DUP_HAMMING", "6")))
+
+    @property
+    def originals_dir(self) -> Path:
+        return self.data_dir / "originals"
+
+    @property
+    def work_dir(self) -> Path:
+        return self.data_dir / "work"
+
+    @property
+    def features_dir(self) -> Path:
+        return self.data_dir / "features"
+
+
+settings = Settings()

@@ -1,0 +1,15 @@
+# Never commit data, secrets or models
+data/
+*.env
+.env
+deploy/.env
+*.pt
+*.pth
+*.onnx
+backups/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.log
