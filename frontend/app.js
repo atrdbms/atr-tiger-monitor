@@ -74,7 +74,8 @@ async function route() {
 
 /* ------------------------------------------------------------------ login */
 async function login(m) {
-  m.innerHTML = `<div class="card login"><h1>ATR Tiger Identification</h1>
+  m.innerHTML = `<div class="card login"><div class="loginlogos"><img src="/static/img/atr.png" alt="Amrabad Tiger Reserve"><img src="/static/img/telangana.png" alt="Government of Telangana"><img src="/static/img/ntca.png" alt="National Tiger Conservation Authority"></div>
+  <h1>Amrabad Tiger Reserve - Telangana</h1><h2 class="sub">Tiger Stripes Database Management</h2>
   <p class="muted small">Restricted ATR system. Authorised staff only. All actions are logged.</p>
   <form id="f"><label>Username</label><input name="username" autocomplete="username" required>
   <label>Password</label><input name="password" type="password" autocomplete="current-password" required>

@@ -17,7 +17,7 @@ if settings.secret_key in ("change-me-in-production", "") or len(settings.secret
         raise RuntimeError("Set ATR_SECRET_KEY to a long random value (see deploy/.env.example)")
     logging.getLogger("atr").warning("ATR_SECRET_KEY is weak or default: fine for development only")
 
-app = FastAPI(title="ATR Tiger Identification & Monitoring", version="0.1.0",
+app = FastAPI(title="Amrabad Tiger Reserve - Telangana : Tiger Stripes Database Management", version="0.1.0",
               description="Suggested matches only. Every identity is decided by trained biologists.")
 app.include_router(auth.router)
 app.include_router(images.router)
