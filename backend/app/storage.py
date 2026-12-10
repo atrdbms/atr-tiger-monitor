@@ -143,3 +143,20 @@ def save_jpeg(path: Path, bgr: np.ndarray, max_side: int | None = None, quality:
 def verify_original(rel: str, expected_sha: str) -> bool:
     p = original_abspath(rel)
     return p.exists() and sha256_file(p) == expected_sha
+
+
+def rebuild_work_files(img) -> bool:
+    """Re-create display/thumb/crop copies from the original. Returns False if the original is missing."""
+    from .pipeline.preprocess import apply_crop  # local import avoids a cycle
+
+    src = original_abspath(img.original_path)
+    if not src.exists():
+        return False
+    bgr = decode(src.read_bytes())
+    wd = work_dir(img.id)
+    save_jpeg(wd / "display.jpg", bgr, max_side=1800)
+    save_jpeg(wd / "thumb.jpg", bgr, max_side=360, quality=80)
+    if img.crop_box:
+        crop = apply_crop(bgr, img.crop_box, tuple(img.info_strip or (0, 0)))
+        save_jpeg(wd / "crop.jpg", crop, max_side=1400, quality=92)
+    return True

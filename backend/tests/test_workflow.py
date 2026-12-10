@@ -195,3 +195,30 @@ def test_archive_is_soft(login):
     assert login("op").get(f"/api/images/{S['A1_resaved']}").json()["archived"] is True
     ids = [i["id"] for i in admin.get("/api/images").json()["items"]]
     assert S["A1_resaved"] not in ids
+
+
+def test_missing_working_copy_is_rebuilt_and_missing_original_is_reported(login):
+    import shutil
+
+    from app.config import settings
+    from app.db import SessionLocal
+    from app.models import Image
+
+    bio = login("bio1")
+    shutil.rmtree(settings.work_dir / str(S["A1"]))
+    r = bio.get(f"/api/images/{S['A1']}/file/thumb")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+
+    db = SessionLocal()
+    row = db.get(Image, S["B1"])
+    orig = settings.data_dir / row.original_path
+    db.close()
+    os.chmod(orig, 0o644)
+    hidden = orig.with_suffix(".hidden")
+    orig.rename(hidden)
+    shutil.rmtree(settings.work_dir / str(S["B1"]))
+    try:
+        r = bio.get(f"/api/images/{S['B1']}/file/thumb")
+        assert r.status_code == 410 and "missing" in r.json()["detail"]
+    finally:
+        hidden.rename(orig)

@@ -4,6 +4,7 @@
   python -m app.cli create-user <username> <role> "<Full Name>"   (prompts for password)
   python -m app.cli verify-originals
   python -m app.cli verify-audit
+  python -m app.cli rebuild-work-files       (re-make previews and match features from originals, e.g. after a restore)
 """
 from __future__ import annotations
 
@@ -50,6 +51,22 @@ def main(argv: list[str]) -> int:
                     print(f"MISMATCH image {img.id}: {img.original_path}")
             print("All originals match their SHA-256." if not bad else f"{bad} file(s) missing or changed!")
             return 1 if bad else 0
+        elif cmd == "rebuild-work-files":
+            from .pipeline import features as F
+            from .pipeline.preprocess import apply_crop
+
+            ok = missing = 0
+            for img in db.execute(select(Image).where(Image.archived_at.is_(None))).scalars():
+                if not storage.rebuild_work_files(img):
+                    missing += 1
+                    print(f"MISSING original for image {img.id}: {img.original_path}")
+                    continue
+                if img.crop_box:
+                    bgr = storage.decode(storage.original_abspath(img.original_path).read_bytes())
+                    F.save(img.id, F.extract(apply_crop(bgr, img.crop_box, tuple(img.info_strip or (0, 0)))))
+                ok += 1
+            print(f"Rebuilt {ok} photo(s); {missing} original(s) missing.")
+            return 1 if missing else 0
         elif cmd == "verify-audit":
             print(audit.verify_chain(db))
         else:

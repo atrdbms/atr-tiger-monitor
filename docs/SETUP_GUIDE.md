@@ -168,9 +168,32 @@ Photos, users and history are kept.
 | What you see | What to do |
 | --- | --- |
 | Browser cannot reach the site | Run the `ps` command from step 6. If a line is not running, run the step 6 start command again. |
+| Photos show "Photo file missing" | See the section of that name below. |
 | Uploads fail with an error | Check step 2's second line was run, and that the disk is not full (`df -h /srv/atr`). |
 | Something else | Collect the log with `sudo docker compose -f deploy/docker-compose.yml logs app --tail 200` and send it to whoever supports the system. |
 | Disk filling up | Add disk space to `/srv/atr`. Never delete files inside `/srv/atr/data`: they are the evidence originals. |
+
+**Starting again from empty (test installs only)**
+
+This deletes every photo, tiger and user. Never do it on the real system.
+```bash
+cd /opt/atr-tiger-monitor
+sudo docker compose -f deploy/docker-compose.yml down
+sudo rm -rf /srv/atr/pgdata /srv/atr/data
+sudo mkdir -p /srv/atr/pgdata /srv/atr/data
+sudo chown -R 1000:1000 /srv/atr/data
+sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+```
+Then repeat step 7 to create the administrator again. Delete the folders themselves as shown:
+`sudo rm -rf /srv/atr/pgdata/*` does **not** work, because your own shell cannot look inside that folder,
+so the database is silently left behind while the photos are deleted.
+
+**Photos show "Photo file missing"**
+
+The database still lists photos whose files are gone (for example after the photo folder was deleted).
+Check with `sudo docker compose -f deploy/docker-compose.yml exec app python -m app.cli verify-originals`.
+Restore the files from backup, then run `... exec app python -m app.cli rebuild-work-files`.
+On a test install, use "Starting again from empty" instead.
 
 The system is a prototype. Its tiger matching has not yet been tested on real ATR photos, and its
 suggestions must always be checked by trained biologists. Detailed technical notes are in this `docs` folder.

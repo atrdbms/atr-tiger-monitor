@@ -164,7 +164,8 @@ async function queue(m, kind = "first") {
   ${kind === "second" ? `<div class="notice">A different biologist must confirm each new tiger${""} and each match. Your own first reviews are marked and cannot be confirmed by you.</div>` : ""}
   ${rows.length ? `<div class="thumbs">${rows.map(r => `<a class="thumb" href="#/${target}/${r.id}"><img loading="lazy" src="${imgUrl(r.id, "thumb")}" alt="">
   <div><b>#${r.id}</b> ${esc(r.camera_id)} · ${esc(r.viewpoint)} ${r.is_night_ir ? pill("IR", "ir") : ""} ${qpill(r.quality_grade)}<br>${fmt(r.captured_at)}
-  ${r.top_candidate ? `<br><span class="ai-label">AI suggests</span> ${esc(r.top_candidate.tiger_code)} ${pill(r.top_candidate.band, r.top_candidate.band)}` : ""}
+  ${r.top_candidate && r.top_candidate.band !== "weak" ? `<br><span class="ai-label">AI suggests</span> ${esc(r.top_candidate.tiger_code)} ${pill(r.top_candidate.band, r.top_candidate.band)}`
+    : r.status === "pending_review" ? `<br><span class="muted">No likely match found</span>` : ""}
   ${r.first_review ? `<br>1st: ${esc(r.first_review.decision)} by ${esc(r.first_review.reviewer)}${r.mine ? " (you)" : ""}` : ""}
   ${r.near_duplicate_of_id ? `<br>${pill("near-duplicate of #" + r.near_duplicate_of_id, "fair")}` : ""}
   ${r.status === "failed" ? `<br>${pill("failed", "poor")}` : ""}</div></a>`).join("")}</div>` : `<p class="muted">Nothing here.</p>`}`;
@@ -263,6 +264,7 @@ async function reviewView(m, id) {
   <div>
     <div class="notice"><b>Suggested matches only.</b> The scores count stripe points that line up between the two photos. They help you choose what to compare. They are not proof of identity. Compare the stripes yourself.</div>
     ${img.viewpoint === "unknown" ? `<div class="notice warn">Body side unknown: compared against all sides. Set the side before deciding.</div>` : ""}
+    ${cands.length && cands.every(c => c.band === "weak") ? `<div class="notice warn">No likely match: every comparison below is weak (few matching stripe points). If none looks right, this may be a new tiger.</div>` : ""}
     ${cands.length ? cands.map(c => candCard(img, c)).join("") : `<div class="card"><p>No similar tiger found among verified ${esc(img.viewpoint)}-side photos.${tigersList.length ? "" : " The database has no tigers yet."}</p></div>`}
     ${peers.length ? `<div class="card"><h3>Similar photos still waiting for review</h3><p class="small muted">These may be the same animal. Review them together so one tiger does not get two IDs.</p>
       <div class="thumbs">${peers.map(p => `<a class="thumb" href="#/review/${p.image_id}"><img src="${imgUrl(p.image_id, "crop")}" alt=""><div>#${p.image_id} ${pill(p.inliers + " pts", p.band)}</div></a>`).join("")}</div></div>` : ""}
@@ -477,5 +479,15 @@ async function usersView(m) {
   })));
   $("#nu").addEventListener("submit", guard(async e => { e.preventDefault(); await api("/api/users", { method: "POST", json: Object.fromEntries(new FormData(e.target)) }); toast("User created"); route(); }));
 }
+
+// A photo whose file cannot be loaded shows a clear grey box instead of a broken-image icon.
+document.addEventListener("error", e => {
+  const el = e.target;
+  if (el && el.tagName === "IMG" && !el.dataset.missing) {
+    el.dataset.missing = "1";
+    el.alt = "Photo file missing on server";
+    el.src = "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="100%" height="100%" fill="#e9e5dc"/><text x="50%" y="50%" font-family="sans-serif" font-size="16" fill="#6b6a65" text-anchor="middle">Photo file missing</text></svg>');
+  }
+}, true);
 
 boot();

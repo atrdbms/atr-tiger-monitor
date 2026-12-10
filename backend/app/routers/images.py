@@ -221,7 +221,15 @@ def image_file(image_id: int, kind: str, request: Request, user: User = Depends(
         raise HTTPException(404)
     p = settings.work_dir / str(img.id) / f"{kind}.jpg"
     if not p.exists():
-        raise HTTPException(404, "Not processed yet")
+        if img.status == ImageStatus.processing:
+            raise HTTPException(404, "Not processed yet")
+        # Working copies can be re-made from the original (e.g. after a restore).
+        if not storage.rebuild_work_files(img):
+            logging.getLogger("atr").warning("image %s: original file missing at %s", img.id, img.original_path)
+            raise HTTPException(410, "The original photo file is missing on the server. "
+                                     "Run 'python -m app.cli verify-originals' and restore it from backup.")
+        if not p.exists():
+            raise HTTPException(404, "No crop yet")
     return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})
 
 
