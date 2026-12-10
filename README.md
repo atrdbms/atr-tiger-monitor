@@ -37,7 +37,8 @@ from operators and viewers, a hash-chained **append-only audit log** (the databa
 | Automatic tiger detector (MegaDetector plugin) | Code included, **not tested** (weights could not be downloaded in the build environment) |
 | Docker deployment with HTTPS, encrypted backup and restore | Tested end to end |
 
-**Important:** the matching accuracy has not been measured on real ATR photos yet. Before relying on it,
+**Important:** a first test on 58 real ATR photos (docs/MATCHING_AND_VALIDATION.md) found the built-in matcher
+little better than chance, so its scores are not yet reliable. Before relying on it,
 load a set of already-identified ATR photos, verify them in the system, and run `scripts/evaluate.py`
 (see [docs/MATCHING_AND_VALIDATION.md](docs/MATCHING_AND_VALIDATION.md)). The system is a decision aid.
 It must never be the only evidence for enforcement or legal action.

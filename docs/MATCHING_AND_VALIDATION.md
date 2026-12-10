@@ -15,6 +15,28 @@
 It is the same family of methods as ExtractCompare and HotSpotter that have long been used for striped
 and spotted animals. Its strengths: no training data needed, and its evidence is visible to the reviewer.
 
+## First test on real ATR photos (10 December 2026)
+Test set: 4 folders (ATR-001 to ATR-004), 69 WhatsApp-forwarded photos. Tigers were boxed automatically
+with MegaDetector v5a and body sides were set by eye. 58 photos with a clear side were used.
+
+| Matcher | Right tiger ranked first | Chance level | Same-vs-different separation (AUC) |
+| --- | --- | --- | --- |
+| Built-in RootSIFT + homography | 23 of 57 (40%) | 27% | 0.54 |
+| SuperPoint + LightGlue (pretrained deep matcher) | 24 of 57 (42%) | 27% | 0.54 |
+| DISK + LightGlue (pretrained deep matcher) | 26 of 57 (46%) | 27% | 0.54 |
+
+AUC 0.5 means no better than a coin toss, so **none of these matchers reliably tells the tigers apart on these photos**.
+Top-5 is not meaningful with only 4 tigers. Two causes are mixed together:
+- Point matchers struggle with real poses: partial bodies at the frame edge, walking vs drinking vs lying,
+  different scales, and WhatsApp compression. Several high scores were false matches (shoulder points matched to the head).
+- The folder labels need checking: two folders contained leopards, group and cub photos, close-up portraits
+  that are not camera-trap frames, and the same frame filed under two different tigers. The system flagged
+  5 exact duplicate files and that cross-folder near-duplicate correctly.
+
+Until a method passes this test on a checked set, the match scores must be treated as unreliable.
+Next steps: re-run on a biologist-checked set of original camera files with more individuals, and test a
+re-ID model trained for tigers (pretrained MegaDescriptor, then fine-tuning on ATR data).
+
 ## Known limits
 - Results so far come from **synthetic** stripe images, where same-animal pairs scored 90–200+ points
   and different animals ≤ 8. **Real photos will be harder**: motion blur, IR glare, partial bodies,
