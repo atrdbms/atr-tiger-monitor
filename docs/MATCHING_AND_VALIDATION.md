@@ -66,6 +66,22 @@ re-ID model trained for tigers (pretrained MegaDescriptor, then fine-tuning on A
 5. The dashboard also shows how often reviewers picked the first suggestion. That is a monitoring signal,
    not an accuracy measure, because reviewers see the suggestions.
 
+## Auto-accept only after validation
+The optional auto-accept rule (Settings, admin only, **off by default**) confirms very strong matches to
+already-verified tigers without a person, then lists them for a biologist to spot-check. It is only safe
+if strong scores between *different* tigers never happen on ATR's photos. Before switching it on:
+1. Run `scripts/evaluate.py` on at least a few hundred original (not WhatsApp-compressed) photos of
+   tigers whose identities are settled, covering day and night/IR, and several camera stations.
+2. Look at the highest matching-point score between two **different** tigers in the report. Set the
+   auto-accept threshold well above it (it cannot be set below 60; the default is 100).
+3. Check that a useful share of same-tiger pairs still score above the threshold; otherwise auto-accept
+   would rarely fire and is not worth the risk.
+4. Write which evaluation you used in the reason box when switching it on. Repeat the evaluation each
+   season and after any change of camera model or matcher settings.
+
+On the first real test (10 December 2026, WhatsApp copies, 4 folders) the matcher was barely better than
+chance, so auto-accept should stay off for now.
+
 ## Improving with a trained model (needs ATR's labelled data)
 A trained re-identification network can cope better with pose and blur, but only once it has learned
 from enough verified ATR photos. `scripts/train_embedding.py` fine-tunes a PyTorch backbone with

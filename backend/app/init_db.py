@@ -6,6 +6,13 @@ from sqlalchemy import text
 from .db import Base, engine
 from . import models  # noqa: F401  (registers tables)
 
+# Columns added after the first release (create_all does not add columns to existing tables).
+UPGRADES = [
+    "ALTER TABLE images ADD COLUMN IF NOT EXISTS auto_accepted boolean NOT NULL DEFAULT false",
+    "ALTER TABLE images ADD COLUMN IF NOT EXISTS auto_checked boolean NOT NULL DEFAULT false",
+    "CREATE INDEX IF NOT EXISTS ix_images_auto_accepted ON images (auto_accepted)",
+]
+
 PROTECTIONS = [
     # Audit log is append-only, even for the application's own database user.
     """
@@ -49,7 +56,7 @@ def init_db() -> None:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
-        for stmt in PROTECTIONS:
+        for stmt in UPGRADES + PROTECTIONS:
             conn.execute(text(stmt))
 
 

@@ -42,6 +42,8 @@ def image_out(img: Image, user: User, full: bool = False) -> dict:
         "tiger_id": img.tiger_id,
         "tiger_code": img.tiger.code if img.tiger else None,
         "is_reference": img.is_reference,
+        "auto_accepted": bool(img.auto_accepted),
+        "auto_checked": bool(img.auto_checked),
         "uploaded_at": img.uploaded_at.isoformat() if img.uploaded_at else None,
         "archived": img.archived_at is not None,
         "near_duplicate_of_id": img.near_duplicate_of_id,

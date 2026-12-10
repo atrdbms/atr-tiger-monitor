@@ -33,6 +33,8 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "create-user":
             username, role, full_name = argv[1].lower(), Role(argv[2]), argv[3]
+            if username.startswith("system-"):
+                raise SystemExit("Usernames starting with 'system-' are reserved")
             pw = getpass.getpass("Password (min 10 chars): ")
             if len(pw) < 10 or pw != getpass.getpass("Repeat: "):
                 print("Passwords too short or do not match")

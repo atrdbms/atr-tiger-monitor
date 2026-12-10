@@ -168,6 +168,9 @@ class Image(SoftDelete, Base):
     # Identity (set only through reviews)
     tiger_id: Mapped[int | None] = mapped_column(ForeignKey("tigers.id"), index=True)
     is_reference: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Set when the optional auto-accept rule (off by default) confirmed the match without a person.
+    auto_accepted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", index=True)
+    auto_checked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # spot-checked by a biologist
 
     uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -216,6 +219,16 @@ class AuditLog(Base):
     row_hash: Mapped[str] = mapped_column(String(64))
 
 
+class AppSetting(Base):
+    """Settings an admin can change from the web page (every change is audit-logged)."""
+
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
 class Counter(Base):
     """Monotonic counters, e.g. next tiger number. Codes are never reused."""
 
@@ -225,6 +238,6 @@ class Counter(Base):
 
 
 __all__ = [
-    "AuditLog", "Counter", "Decision", "Image", "ImageStatus", "Mark", "Review", "Role",
+    "AppSetting", "AuditLog", "Counter", "Decision", "Image", "ImageStatus", "Mark", "Review", "Role",
     "Tiger", "TigerStatus", "User", "Viewpoint", "UniqueConstraint",
 ]

@@ -98,7 +98,7 @@ def user_out(u: User) -> dict:
 
 @router.get("/users")
 def list_users(_: User = Depends(require("manage_users")), db: Session = Depends(get_db)):
-    return [user_out(u) for u in db.execute(select(User).order_by(User.username)).scalars()]
+    return [user_out(u) for u in db.execute(select(User).where(~User.username.startswith("system-")).order_by(User.username)).scalars()]
 
 
 @router.get("/users/reviewers")
@@ -110,6 +110,8 @@ def reviewers(_: User = Depends(current_user), db: Session = Depends(get_db)):
 @router.post("/users")
 def create_user(body: UserIn, request: Request, admin: User = Depends(require("manage_users")), db: Session = Depends(get_db)):
     uname = body.username.strip().lower()
+    if uname.startswith("system-"):
+        raise HTTPException(422, "Usernames starting with 'system-' are reserved")
     if db.execute(select(User).where(User.username == uname)).scalar():
         raise HTTPException(409, "Username already exists")
     if len(body.password) < 10:
@@ -127,7 +129,7 @@ def create_user(body: UserIn, request: Request, admin: User = Depends(require("m
 def update_user(user_id: int, body: UserPatch, request: Request, admin: User = Depends(require("manage_users")),
                 db: Session = Depends(get_db)):
     u = db.get(User, user_id)
-    if not u:
+    if not u or u.username.startswith("system-"):
         raise HTTPException(404, "No such user")
     changes = {}
     for f in ("full_name", "designation", "role", "is_active"):

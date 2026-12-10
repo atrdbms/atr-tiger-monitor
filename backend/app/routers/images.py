@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import audit, services, storage
+from .. import audit, auto_accept, services, storage
 from ..config import settings
 from ..db import SessionLocal, get_db
 from ..models import Image, ImageStatus, Tiger, User, Viewpoint
@@ -456,6 +456,67 @@ def resolve(image_id: int, body: ResolveIn, request: Request, background: Backgr
     return services.image_out(img, user, full=True)
 
 
+class SpotIn(BaseModel):
+    correct: bool
+    reason: str | None = None
+
+
+@router.post("/images/{image_id}/spot-check")
+def spot_check(image_id: int, body: SpotIn, request: Request, background: BackgroundTasks,
+               user: User = Depends(require("review")), db: Session = Depends(get_db)):
+    img = _get(db, image_id)
+    auto_accept.spot_check(db, user, img, body.correct, body.reason, _client_ip(request))
+    db.commit()
+    db.refresh(img)
+    if not body.correct:
+        background.add_task(_refresh_one, img.id)
+    return services.image_out(img, user, full=True)
+
+
+def _refresh_one(image_id: int):
+    db = SessionLocal()
+    try:
+        runner.refresh_candidates(db, [image_id])
+    except Exception:
+        logging.getLogger("atr").exception("refreshing suggestions failed")
+    finally:
+        db.close()
+
+
+class AutoAcceptIn(BaseModel):
+    enabled: bool | None = None
+    min_inliers: int | None = None
+    min_ratio: float | None = None
+    allow_fair_quality: bool | None = None
+    allow_night_ir: bool | None = None
+    reason: str | None = None
+
+
+def _auto_out(db: Session) -> dict:
+    cfg = auto_accept.get_config(db)
+    n_total = db.execute(select(func.count()).select_from(Image).where(Image.auto_accepted.is_(True))).scalar()
+    n_wrong = db.execute(select(func.count()).select_from(Image).where(
+        Image.auto_accepted.is_(True), Image.auto_checked.is_(True), Image.status != ImageStatus.confirmed)).scalar()
+    n_unchecked = db.execute(select(func.count()).select_from(Image).where(
+        Image.auto_accepted.is_(True), Image.auto_checked.is_(False), Image.archived_at.is_(None))).scalar()
+    return {**cfg, "floor_inliers": auto_accept.floor_inliers(), "floor_ratio": auto_accept.FLOOR_RATIO,
+            "strong_inliers": settings.strong_inliers,
+            "counts": {"auto_accepted": n_total, "undone": n_wrong, "waiting_spot_check": n_unchecked}}
+
+
+@router.get("/settings/auto-accept")
+def get_auto_accept(user: User = Depends(require("review")), db: Session = Depends(get_db)):
+    return _auto_out(db)
+
+
+@router.put("/settings/auto-accept")
+def put_auto_accept(body: AutoAcceptIn, request: Request, user: User = Depends(require("configure_auto_accept")),
+                    db: Session = Depends(get_db)):
+    auto_accept.set_config(db, user, body.model_dump(), _client_ip(request))
+    db.commit()
+    return _auto_out(db)
+
+
 @router.get("/review/queue")
 def queue(kind: str = "first", user: User = Depends(current_user), db: Session = Depends(get_db)):
     statuses = {
@@ -465,11 +526,14 @@ def queue(kind: str = "first", user: User = Depends(current_user), db: Session =
         "second": [ImageStatus.awaiting_second_review],
         "disputed": [ImageStatus.disputed],
         "processing": [ImageStatus.processing, ImageStatus.failed],
+        "spotcheck": [ImageStatus.confirmed],
     }.get(kind)
     if statuses is None:
         raise HTTPException(404)
-    rows = db.execute(select(Image).where(Image.status.in_(statuses), Image.archived_at.is_(None))
-                      .order_by(Image.uploaded_at, Image.id).limit(500)).scalars()
+    stmt = select(Image).where(Image.status.in_(statuses), Image.archived_at.is_(None))
+    if kind == "spotcheck":
+        stmt = stmt.where(Image.auto_accepted.is_(True), Image.auto_checked.is_(False))
+    rows = db.execute(stmt.order_by(Image.uploaded_at, Image.id).limit(500)).scalars()
     out = []
     for i in rows:
         d = services.image_out(i, user)

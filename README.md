@@ -12,8 +12,11 @@ verified tiger profiles. It follows the workflow in the ATR specification:
    **same body side** only. The **top 5 suggested matches** are shown side by side with a score
    and a picture of the matching stripe points.
 4. **Human verification**: a biologist chooses *Confirmed match*, *New tiger*, *Uncertain* or *Rejected*.
-   **The software never assigns an identity by itself.** New tigers, and by default every match, need a
-   **second biologist**. Disagreements are recorded and resolved by an administrator.
+   **By default the software never assigns an identity by itself.** New tigers, and by default every match, need a
+   **second biologist**. Disagreements are recorded and resolved by an administrator. An administrator can
+   switch on an optional *auto-accept* for very strong matches to already-verified tigers (off by default,
+   always spot-checked by a biologist; see [docs/USER_GUIDE.md](docs/USER_GUIDE.md)). Keep it off until
+   the matcher has been validated on ATR's own photos.
 5. **Tiger profiles** (`ATR-T-001`, …): name/local code, sex, age class, first and latest detection,
    left and right flank reference photos, detection history, range/beat history, injuries and marks,
    and the full verification and approval history.
@@ -36,6 +39,7 @@ from operators and viewers, a hash-chained **append-only audit log** (the databa
 | Deep re-ID embedding (PyTorch) and training script | Plumbing tested; **needs ATR's labelled photos** to be useful |
 | Automatic tiger detector (MegaDetector plugin) | Code included, **not tested** (weights could not be downloaded in the build environment) |
 | Docker deployment with HTTPS, encrypted backup and restore | Tested end to end |
+| Optional auto-accept of very strong matches + spot-check/undo | Working, tested; **OFF by default**, keep off until validated on ATR photos |
 
 **Important:** a first test on 58 real ATR photos (docs/MATCHING_AND_VALIDATION.md) found the built-in matcher
 little better than chance, so its scores are not yet reliable. Before relying on it,

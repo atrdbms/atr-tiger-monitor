@@ -232,12 +232,18 @@ def stats(user: User = Depends(current_user), db: Session = Depends(get_db)):
     by_status = dict(db.execute(select(Image.status, func.count()).where(Image.archived_at.is_(None)).group_by(Image.status)).all())
     tigers = dict(db.execute(select(Tiger.status, func.count()).group_by(Tiger.status)).all())
     # How often the reviewer's final choice was the AI's first suggestion (for monitoring, not proof)
-    acc = db.execute(select(Review.suggested_rank, func.count()).where(Review.stage == 1, Review.decision == "confirmed_match")
-                     .group_by(Review.suggested_rank)).all()
+    sysu = db.execute(select(User.id).where(User.username == "system-auto-accept")).scalar()
+    accq = select(Review.suggested_rank, func.count()).where(Review.stage == 1, Review.decision == "confirmed_match")
+    if sysu:  # automatic decisions would make the matcher look better than it is
+        accq = accq.where(Review.reviewer_id != sysu)
+    acc = db.execute(accq.group_by(Review.suggested_rank)).all()
+    spot = db.execute(select(func.count()).select_from(Image).where(
+        Image.auto_accepted.is_(True), Image.auto_checked.is_(False), Image.archived_at.is_(None))).scalar()
     return {
         "images": {k.value: v for k, v in by_status.items()},
         "tigers": {k.value: v for k, v in tigers.items()},
         "ai_rank_of_confirmed_matches": {str(k): v for k, v in acc},
+        "auto_accepted_unchecked": spot,
     }
 
 
@@ -247,7 +253,9 @@ def _rows(db: Session, user: User):
         r = {"image_id": i.id, "tiger_code": i.tiger.code if i.tiger else "", "side": i.viewpoint.value,
              "captured_at": i.captured_at.isoformat() if i.captured_at else "", "camera_id": i.camera_id,
              "grid_id": i.grid_id or "", "range": i.range_name or "", "beat": i.beat or "",
-             "night_ir": i.is_night_ir, "quality": i.quality_grade, "sha256": i.sha256}
+             "night_ir": i.is_night_ir, "quality": i.quality_grade,
+             "verified_by": ("auto, spot-checked" if i.auto_checked else "auto, NOT yet checked") if i.auto_accepted else "people",
+             "sha256": i.sha256}
         if can(user, "view_gps") and i.location is not None:
             pt = to_shape(i.location)
             r["lat"], r["lon"] = round(pt.y, 6), round(pt.x, 6)
@@ -259,7 +267,7 @@ def export_csv(request: Request, user: User = Depends(require("export")), db: Se
     rows = list(_rows(db, user))
     buf = io.StringIO()
     cols = ["image_id", "tiger_code", "side", "captured_at", "camera_id", "grid_id", "range", "beat", "night_ir", "quality",
-            "sha256"] + (["lat", "lon"] if can(user, "view_gps") else [])
+            "verified_by", "sha256"] + (["lat", "lon"] if can(user, "view_gps") else [])
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
     w.writerows(rows)

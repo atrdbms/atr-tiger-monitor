@@ -27,6 +27,7 @@ PERMISSIONS: dict[str, set[Role]] = {
     "download_original": {Role.admin, Role.biologist},
     "view_audit": {Role.admin},
     "manage_users": {Role.admin},
+    "configure_auto_accept": {Role.admin},
     "export": {Role.admin, Role.biologist},
 }
 

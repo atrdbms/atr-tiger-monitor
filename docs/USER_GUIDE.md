@@ -51,6 +51,30 @@ Agreement makes the identity final (a provisional new tiger becomes active). Dis
 ## 5. Disputes (administrator)
 Both opinions are shown. The administrator records the final decision with a reason. All three reviews stay on record.
 
+## 5a. Auto-accept and spot-check (optional, OFF by default)
+An administrator can switch on **Settings → Auto-accept very strong matches**. Leave it off until the
+matcher has been tested on ATR's own verified camera-trap photos (see
+[MATCHING_AND_VALIDATION.md](MATCHING_AND_VALIDATION.md#auto-accept-only-after-validation)).
+
+When it is on, a newly processed photo is confirmed without a person **only** if:
+- the suggested tiger is already verified (active, not provisional);
+- the photo's body side is left or right and matches a person-verified photo of that tiger on the same side;
+- the stripe match has at least the set number of matching points (default 100, never below 60) and is
+  at least the set number of times (default 3, never below 2) ahead of every other tiger;
+- quality is good (fair only if allowed), it is not a near-duplicate, and nobody has reviewed it yet.
+
+It never creates a tiger, never links a new body side, and never decides "uncertain" or "rejected".
+Switching it on needs a written reason, and every change of the setting is in the audit log.
+
+Each automatic match is recorded as a first review by **Auto-accept (system)** (an account nobody can
+sign in with), marked **auto-accepted** on the photo, in the audit log and in the CSV export
+(`verified_by` column), and listed under **Spot-check**. A biologist opens each one and presses:
+- **Looks right**: recorded as an agreeing second review;
+- **Wrong - undo**: needs a reason; the photo loses its identity and returns to the normal review queue.
+
+Automatic decisions are left out of the dashboard figure "how often reviewers picked the first suggestion".
+Settings → Auto-accept also shows how many automatic matches were undone; if any are, switch it off and raise the threshold.
+
 ## 6. Tiger profiles
 **Tigers** → open a tiger: left and right flank galleries (the first verified photo of each side is the
 reference; biologists can change it), detection history, range/beat history, injuries and marks,

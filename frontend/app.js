@@ -44,16 +44,18 @@ async function nav() {
   $("#top").hidden = !ME.user;
   if (!ME.user) return;
   $("#who").textContent = `${ME.user.full_name} (${ME.user.role})`;
-  let counts = {};
-  try { counts = (await api("/api/stats")).images; } catch { }
+  let counts = {}, spot = 0;
+  try { const st = await api("/api/stats"); counts = st.images; spot = st.auto_accepted_unchecked || 0; } catch { }
   const links = [["#/", "Dashboard"]];
   if (can("upload")) links.push(["#/upload", "Upload"]);
   if (can("set_crop")) links.push(["#/queue/crop", "Crop", counts.needs_crop]);
   if (can("review")) links.push(["#/queue/first", "Review", counts.pending_review], ["#/queue/second", "2nd review", counts.awaiting_second_review]);
   if (can("review") || can("resolve_dispute")) links.push(["#/queue/disputed", "Disputes", counts.disputed]);
+  if (can("review") && spot) links.push(["#/queue/spotcheck", "Spot-check", spot]);
   links.push(["#/tigers", "Tigers"], ["#/images", "Photos"]);
   if (can("view_audit")) links.push(["#/audit", "Audit log"]);
   if (can("manage_users")) links.push(["#/users", "Users"]);
+  if (can("configure_auto_accept")) links.push(["#/settings", "Settings"]);
   const h = location.hash || "#/";
   $("#nav").innerHTML = links.map(([href, t, n]) => `<a href="${href}" class="${h === href ? "on" : ""}">${t}${n ? `<span class="n">${n}</span>` : ""}</a>`).join("");
 }
@@ -63,7 +65,7 @@ async function route() {
   await nav();
   const m = $("#main");
   const parts = h.slice(2).split("/");
-  const views = { "": dashboard, login, upload, queue, crop: cropView, review: reviewView, tigers, tiger: tigerView, images, audit: auditView, users: usersView };
+  const views = { "": dashboard, login, upload, queue, crop: cropView, review: reviewView, tigers, tiger: tigerView, images, audit: auditView, users: usersView, settings: settingsView };
   const v = views[parts[0]] || dashboard;
   m.innerHTML = `<p class="muted">Loading…</p>`;
   try { await v(m, ...parts.slice(1)); } catch (e) { m.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
@@ -99,6 +101,7 @@ async function dashboard(m) {
       ["Waiting for review", n("pending_review"), "#/queue/first"], ["Waiting for 2nd review", n("awaiting_second_review"), "#/queue/second"],
       ["Disputed", n("disputed"), "#/queue/disputed"], ["Uncertain", n("uncertain"), "#/queue/uncertain"],
       ["Processing / failed", n("processing") + n("failed"), "#/queue/processing"]]
+      .concat(s.auto_accepted_unchecked ? [["Auto-accepted, not yet spot-checked", s.auto_accepted_unchecked, "#/queue/spotcheck"]] : [])
       .map(([l, v, href]) => `<a class="card" style="text-decoration:none;color:inherit" href="${href}"><div class="stat">${v}</div><div class="statl">${l}</div></a>`).join("")}
   </div>
   <div class="card"><h2>How often the reviewers picked the system's first suggestion</h2>
@@ -157,15 +160,18 @@ async function upload(m) {
 /* ------------------------------------------------------------------ queues */
 async function queue(m, kind = "first") {
   const titles = { crop: "Crop queue - draw a box around the tiger's flank", first: "Review queue", second: "Second review (two-person verification)",
-    disputed: "Disputes - reviewers disagreed", uncertain: "Uncertain photos", processing: "Processing / failed" };
+    disputed: "Disputes - reviewers disagreed", uncertain: "Uncertain photos", processing: "Processing / failed",
+    spotcheck: "Spot-check auto-accepted matches" };
   const rows = await api(`/api/review/queue?kind=${kind}`);
   const target = kind === "crop" ? "crop" : "review";
   m.innerHTML = `<h1>${titles[kind] || kind}</h1>
+  ${kind === "spotcheck" ? `<div class="notice warn">These matches were confirmed by the automatic rule, not by a person. Open each one, compare the stripes, and press <b>Looks right</b> or <b>Wrong - undo</b>.</div>` : ""}
   ${kind === "second" ? `<div class="notice">A different biologist must confirm each new tiger${""} and each match. Your own first reviews are marked and cannot be confirmed by you.</div>` : ""}
   ${rows.length ? `<div class="thumbs">${rows.map(r => `<a class="thumb" href="#/${target}/${r.id}"><img loading="lazy" src="${imgUrl(r.id, "thumb")}" alt="">
   <div><b>#${r.id}</b> ${esc(r.camera_id)} · ${esc(r.viewpoint)} ${r.is_night_ir ? pill("IR", "ir") : ""} ${qpill(r.quality_grade)}<br>${fmt(r.captured_at)}
   ${r.top_candidate && r.top_candidate.band !== "weak" ? `<br><span class="ai-label">AI suggests</span> ${esc(r.top_candidate.tiger_code)} ${pill(r.top_candidate.band, r.top_candidate.band)}`
     : r.status === "pending_review" ? `<br><span class="muted">No likely match found</span>` : ""}
+  ${r.auto_accepted ? `<br>${pill("auto-accepted", "auto")} → ${esc(r.tiger_code || "")}` : ""}
   ${r.first_review ? `<br>1st: ${esc(r.first_review.decision)} by ${esc(r.first_review.reviewer)}${r.mine ? " (you)" : ""}` : ""}
   ${r.near_duplicate_of_id ? `<br>${pill("near-duplicate of #" + r.near_duplicate_of_id, "fair")}` : ""}
   ${r.status === "failed" ? `<br>${pill("failed", "poor")}` : ""}</div></a>`).join("")}</div>` : `<p class="muted">Nothing here.</p>`}`;
@@ -237,7 +243,7 @@ async function reviewView(m, id) {
   const mode = img.status === "awaiting_second_review" ? "second" : img.status === "disputed" ? "dispute"
     : ["pending_review", "uncertain"].includes(img.status) ? "first" : "done";
   const first = (img.reviews || []).filter(r => r.stage === 1).slice(-1)[0];
-  m.innerHTML = `<h1>Photo #${img.id} ${statusPill(img.status)} ${img.tiger_code ? `→ <a href="#/tiger/${img.tiger_id}">${esc(img.tiger_code)}</a>` : ""}</h1>
+  m.innerHTML = `<h1>Photo #${img.id} ${statusPill(img.status)} ${img.tiger_code ? `→ <a href="#/tiger/${img.tiger_id}">${esc(img.tiger_code)}</a>` : ""} ${img.auto_accepted ? pill(img.auto_checked ? "auto-accepted · spot-checked" : "auto-accepted · not yet checked", "auto") : ""}</h1>
   <div class="grid g2" style="grid-template-columns:5fr 6fr">
   <div>
     <div class="card"><h3>Photo being identified</h3>
@@ -329,6 +335,12 @@ function decisionPanel(img, mode, first, cands, tigersList) {
     <select id="rt" style="margin-top:6px">${tigerOptions(tigersList, img.tiger_id)}</select>
     <label>Reason (required)</label><textarea id="rreason"></textarea><p><button class="primary" id="rsend">Resolve</button></p></div>`;
   if (mode === "dispute") return `<div class="card"><p>Reviewers disagree. An administrator will resolve it.</p></div>`;
+  if (img.auto_accepted && !img.auto_checked && img.status === "confirmed" && can("review")) return `<div class="card" id="dp"><h3>Spot-check this automatic match</h3>
+    <div class="notice warn">No person has looked at this yet. The automatic rule matched it to <b>${esc(img.tiger_code)}</b>${first && first.suggested_score ? ` (${first.suggested_score} matching points)` : ""}. Compare the stripes on the right.</div>
+    <div class="row"><button class="ok" id="spok">Looks right</button><button class="bad" id="spbad">Wrong - undo</button></div>
+    <div id="spw" hidden><label>What is wrong? (required)</label><textarea id="spr"></textarea>
+    <p class="small muted">The photo goes back to the review queue without an identity. The automatic decision and your reason stay on record.</p>
+    <p><button class="bad" id="spsend">Undo the automatic match</button></p></div></div>`;
   return "";
 }
 
@@ -353,6 +365,12 @@ function wireReview(img, mode, first) {
     $("#dsend").addEventListener("click", guard(async () => {
       await api(`/api/images/${img.id}/second-review`, { method: "POST", json: { agree: false, decision: $("#altd").value, tiger_id: +$("#altt").value || null, reason: $("#dreason").value } }); await after();
     }));
+  }
+  if ($("#spok")) {
+    const next = async msg => { toast(msg); await nav(); const q = await api("/api/review/queue?kind=spotcheck"); const n = q.find(r => r.id !== img.id); if (n) location.hash = `#/review/${n.id}`; else route(); };
+    $("#spok").addEventListener("click", guard(async () => { await api(`/api/images/${img.id}/spot-check`, { method: "POST", json: { correct: true } }); await next("Marked as checked"); }));
+    $("#spbad").addEventListener("click", () => $("#spw").hidden = false);
+    $("#spsend").addEventListener("click", guard(async () => { await api(`/api/images/${img.id}/spot-check`, { method: "POST", json: { correct: false, reason: $("#spr").value } }); await next("Automatic match undone"); }));
   }
   if (mode === "dispute" && $("#rsend")) $("#rsend").addEventListener("click", guard(async () => {
     await api(`/api/images/${img.id}/resolve`, { method: "POST", json: { decision: $("#rd").value, tiger_id: +$("#rt").value || null, reason: $("#rreason").value } });
@@ -478,6 +496,39 @@ async function usersView(m) {
     set.addEventListener("click", guard(async () => { await api(`/api/users/${b.dataset.pw}`, { method: "PATCH", json: { password: inp.value } }); toast("Password reset"); route(); }));
   })));
   $("#nu").addEventListener("submit", guard(async e => { e.preventDefault(); await api("/api/users", { method: "POST", json: Object.fromEntries(new FormData(e.target)) }); toast("User created"); route(); }));
+}
+
+/* ------------------------------------------------------------------ settings */
+async function settingsView(m) {
+  const c = await api("/api/settings/auto-accept");
+  m.innerHTML = `<h1>Settings</h1>
+  <div class="card"><h2>Auto-accept very strong matches ${pill(c.enabled ? "ON" : "OFF", c.enabled ? "auto" : "")}</h2>
+  <div class="notice bad"><b>Leave this OFF until it has been tested on ATR's own photos.</b> Switch it on only after
+  <span class="mono">scripts/evaluate.py</span> has been run on original camera-trap photos verified by biologists (not WhatsApp copies),
+  and every match at or above the threshold below was correct. On the first real test (10 Dec 2026) the matcher picked the right tiger only 40% of the time.</div>
+  <p>When it is on, a new photo is confirmed automatically only if <b>all</b> of these are true:</p>
+  <ul class="small">
+   <li>the suggested tiger is already verified by two people (not provisional), and the photo shows the <b>same body side</b> (left or right) as that tiger's person-verified photos;</li>
+   <li>the stripe match has at least the number of matching points below (the normal "strong" label starts at ${c.strong_inliers}), and is far ahead of every other tiger;</li>
+   <li>photo quality is good${c.allow_fair_quality ? " or fair" : ""}, it is not a near-duplicate, and nobody has reviewed it yet.</li></ul>
+  <p class="small">It <b>never</b> creates a new tiger, never links a new body side, and never decides uncertain or rejected photos. Each automatic match is marked "auto-accepted", logged in the audit log, and listed under <a href="#/queue/spotcheck">Spot-check</a> for a biologist to confirm or undo.</p>
+  <form id="aa" class="grid g3">
+   <div><label>Minimum matching points (lowest allowed ${c.floor_inliers})</label><input name="min_inliers" type="number" min="${c.floor_inliers}" value="${c.min_inliers}"></div>
+   <div><label>Times ahead of the next tiger (lowest allowed ${c.floor_ratio})</label><input name="min_ratio" type="number" step="0.5" min="${c.floor_ratio}" value="${c.min_ratio}"></div>
+   <div><label>&nbsp;</label><label><input type="checkbox" name="allow_night_ir" style="width:auto" ${c.allow_night_ir ? "checked" : ""}> Include night / infrared photos</label>
+   <label><input type="checkbox" name="allow_fair_quality" style="width:auto" ${c.allow_fair_quality ? "checked" : ""}> Include fair-quality photos</label></div>
+   <div style="grid-column:1/-1"><label>Reason for this change ${c.enabled ? "" : "(required to switch on: e.g. which evaluation showed it is safe)"}</label><textarea name="reason"></textarea></div>
+   <div style="grid-column:1/-1" class="row"><button class="primary" name="save">Save settings</button>
+   ${c.enabled ? `<button class="bad" type="button" id="aaoff">Switch auto-accept OFF</button>` : `<button class="warn" type="button" id="aaon">Switch auto-accept ON</button>`}</div>
+  </form>
+  <p class="small muted">So far: ${c.counts.auto_accepted} auto-accepted, ${c.counts.undone} undone by a biologist, ${c.counts.waiting_spot_check} waiting for a spot-check. Switching off does not undo earlier automatic matches; they stay listed for spot-check.</p></div>`;
+  const f = $("#aa");
+  const body = extra => ({ min_inliers: +f.elements.min_inliers.value, min_ratio: +f.elements.min_ratio.value,
+    allow_night_ir: f.elements.allow_night_ir.checked, allow_fair_quality: f.elements.allow_fair_quality.checked, reason: f.elements.reason.value, ...extra });
+  f.addEventListener("submit", guard(async e => { e.preventDefault(); await api("/api/settings/auto-accept", { method: "PUT", json: body() }); toast("Saved"); route(); }));
+  const on = $("#aaon"), off = $("#aaoff");
+  if (on) on.addEventListener("click", guard(async () => { await api("/api/settings/auto-accept", { method: "PUT", json: body({ enabled: true }) }); toast("Auto-accept is ON"); route(); }));
+  if (off) off.addEventListener("click", guard(async () => { await api("/api/settings/auto-accept", { method: "PUT", json: body({ enabled: false }) }); toast("Auto-accept is OFF"); route(); }));
 }
 
 // A photo whose file cannot be loaded shows a clear grey box instead of a broken-image icon.

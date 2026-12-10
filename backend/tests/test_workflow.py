@@ -222,3 +222,110 @@ def test_missing_working_copy_is_rebuilt_and_missing_original_is_reported(login)
         assert r.status_code == 410 and "missing" in r.json()["detail"]
     finally:
         hidden.rename(orig)
+
+
+# ---------------------------------------------------------------- optional auto-accept (off by default)
+def _new_photo_of_tiger_a(tmp_path, pseed, night=False):
+    import cv2
+
+    from synthetic_tigers import camera_photo
+
+    img, box = camera_photo(7, pseed, pseed % 3 + 1, night)  # other stations: not near-duplicates
+    p = tmp_path / f"A_extra_{pseed}.jpg"
+    cv2.imwrite(str(p), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    return p, box
+
+
+def test_auto_accept_is_off_by_default_and_admin_only(login, photos):
+    bio1, admin = login("bio1"), login("admin")
+    cfg = bio1.get("/api/settings/auto-accept").json()
+    assert cfg["enabled"] is False and cfg["min_inliers"] >= cfg["floor_inliers"] >= cfg["strong_inliers"]
+    assert login("viewer").get("/api/settings/auto-accept").status_code == 403
+    assert bio1.put("/api/settings/auto-accept", json={"enabled": True, "reason": "evaluation passed"}).status_code == 403
+    r = admin.put("/api/settings/auto-accept", json={"enabled": True})
+    assert r.status_code == 422 and "reason" in r.json()["detail"]
+    r = admin.put("/api/settings/auto-accept", json={"min_inliers": 20})
+    assert r.status_code == 422
+    r = admin.put("/api/settings/auto-accept", json={"min_ratio": 1.2})
+    assert r.status_code == 422
+
+    # while off, a very strong match still waits for a person
+    op = login("op")
+    res = upload(op, photos["A3"][0])
+    S["A3"] = res["image_id"]
+    img = crop(op, S["A3"], photos["A3"][1])
+    assert img["status"] == "pending_review" and not img["auto_accepted"]
+    assert img["candidates"][0]["band"] == "strong"
+
+
+def test_auto_accept_confirms_only_very_strong_same_side_match(login, tmp_path):
+    admin, op, bio1 = login("admin"), login("op"), login("bio1")
+    floor = admin.get("/api/settings/auto-accept").json()["floor_inliers"]
+    r = admin.put("/api/settings/auto-accept", json={"enabled": True, "min_inliers": floor, "allow_fair_quality": True,
+                                                     "reason": "Test only: synthetic evaluation"})
+    assert r.status_code == 200 and r.json()["enabled"] is True
+
+    p, box = _new_photo_of_tiger_a(tmp_path, 21)
+    res = upload(op, p)
+    img = crop(op, res["image_id"], box)
+    S["A_auto1"] = img["id"]
+    assert img["candidates"][0]["inliers"] >= floor, img["candidates"][0]
+    assert img["status"] == "confirmed" and img["auto_accepted"] and not img["auto_checked"]
+    assert img["tiger_code"] == "ATR-T-001"
+    assert img["reviews"][0]["reviewer_username"] == "system-auto-accept"
+    assert "Automatic" in img["reviews"][0]["reason"]
+
+    # a different side never auto-accepts (no verified right flank of ATR-T-001)
+    p, box = _new_photo_of_tiger_a(tmp_path, 22)
+    res = upload(op, p, viewpoint="right")
+    img = crop(op, res["image_id"], box)
+    assert img["status"] == "pending_review" and not img["auto_accepted"]
+
+    # listed for spot-check, counted separately, not counted as reviewer agreement with the AI
+    q = bio1.get("/api/review/queue?kind=spotcheck").json()
+    assert [x["id"] for x in q] == [S["A_auto1"]]
+    st = bio1.get("/api/stats").json()
+    assert st["auto_accepted_unchecked"] == 1
+    assert sum(st["ai_rank_of_confirmed_matches"].values()) == 2  # A2 and the wrong B1 review only
+    acts = [a["action"] for a in admin.get("/api/audit?limit=50").json()]
+    assert "review.auto_accept" in acts and "settings.auto_accept" in acts
+
+    # the system account cannot sign in, and is not shown or editable as a user
+    assert login("admin").get("/api/users").json()[0]["username"] != "system-auto-accept"
+    assert all(u["username"] != "system-auto-accept" for u in admin.get("/api/users").json())
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+    assert TestClient(app).post("/api/auth/login", json={"username": "system-auto-accept", "password": "!"}).status_code == 401
+    assert admin.post("/api/users", json={"username": "system-x", "full_name": "x", "role": "admin",
+                                          "password": "0123456789ab"}).status_code == 422
+
+
+def test_spot_check_confirm_and_undo(login, tmp_path):
+    admin, op, bio1, bio2 = login("admin"), login("op"), login("bio1"), login("bio2")
+    assert login("viewer").post(f"/api/images/{S['A_auto1']}/spot-check", json={"correct": True}).status_code == 403
+    r = bio1.post(f"/api/images/{S['A_auto1']}/spot-check", json={"correct": True})
+    assert r.status_code == 200 and r.json()["auto_checked"] and r.json()["status"] == "confirmed"
+    assert r.json()["reviews"][-1]["agrees"] is True
+    assert bio2.post(f"/api/images/{S['A_auto1']}/spot-check", json={"correct": True}).status_code == 409
+
+    p, box = _new_photo_of_tiger_a(tmp_path, 23)
+    res = upload(op, p)
+    img = crop(op, res["image_id"], box)
+    assert img["auto_accepted"]
+    r = bio2.post(f"/api/images/{img['id']}/spot-check", json={"correct": False})
+    assert r.status_code == 422
+    r = bio2.post(f"/api/images/{img['id']}/spot-check", json={"correct": False, "reason": "Ear notch differs"})
+    d = r.json()
+    assert d["status"] == "pending_review" and d["tiger_id"] is None
+    assert d["reviews"][-1]["agrees"] is False and d["reviews"][-1]["reason"] == "Ear notch differs"
+    # back in the normal review queue, decided by people as usual
+    assert img["id"] in [x["id"] for x in bio1.get("/api/review/queue?kind=first").json()]
+    r = bio1.post(f"/api/images/{img['id']}/review", json={"decision": "uncertain", "reason": "Check with field team"})
+    assert r.status_code == 200 and r.json()["status"] == "uncertain"
+    cfg = admin.get("/api/settings/auto-accept").json()
+    assert cfg["counts"] == {"auto_accepted": 2, "undone": 1, "waiting_spot_check": 0}
+
+    r = admin.put("/api/settings/auto-accept", json={"enabled": False})
+    assert r.status_code == 200 and r.json()["enabled"] is False
+    assert admin.get("/api/audit/verify").json()["ok"]

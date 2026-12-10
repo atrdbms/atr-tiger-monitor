@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..models import Image, ImageStatus, Tiger, TigerStatus, Viewpoint
-from .. import storage
+from .. import auto_accept, storage
 from . import features as F
 from .detect import get_detector
 from .embedding import get_embedder
@@ -83,6 +83,9 @@ def process_image(db: Session, image_id: int) -> None:
         img.processing_error = None
         if img.status in (ImageStatus.processing, ImageStatus.needs_crop, ImageStatus.failed):
             img.status = ImageStatus.pending_review
+            db.flush()
+            db.refresh(img, ["reviews"])
+            auto_accept.try_auto_accept(db, img)  # does nothing unless an admin switched it on
         db.commit()
     except Exception as e:  # keep the record, show the error to the user
         db.rollback()
