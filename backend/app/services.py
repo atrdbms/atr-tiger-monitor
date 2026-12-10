@@ -33,6 +33,8 @@ def image_out(img: Image, user: User, full: bool = False) -> dict:
         "captured_at_source": img.captured_at_source,
         "range_name": img.range_name,
         "beat": img.beat,
+        "compartment": img.compartment,
+        "area_source": img.area_source,
         "location_name": img.location_name,
         "viewpoint": img.viewpoint.value,
         "session_label": img.session_label,

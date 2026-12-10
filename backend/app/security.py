@@ -28,6 +28,7 @@ PERMISSIONS: dict[str, set[Role]] = {
     "view_audit": {Role.admin},
     "manage_users": {Role.admin},
     "configure_auto_accept": {Role.admin},
+    "manage_areas": {Role.admin},
     "export": {Role.admin, Role.biologist},
 }
 

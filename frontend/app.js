@@ -123,17 +123,29 @@ async function upload(m) {
     <div><label>Grid ID</label><input name="grid_id"></div>
     <div><label>Date and time (used if the photo has no EXIF time)</label><input name="captured_at" type="datetime-local"></div>
     <div><label>Body side shown</label><select name="viewpoint"><option value="unknown">Unknown / mixed</option><option value="left">Left flank</option><option value="right">Right flank</option><option value="front">Front</option></select></div>
-    <div><label>Range</label><input name="range_name"></div>
-    <div><label>Beat</label><input name="beat"></div>
+    <div><label>Range</label><input name="range_name" placeholder="auto from GPS if boundaries loaded"></div>
+    <div><label>Beat</label><input name="beat" placeholder="auto from GPS if boundaries loaded"></div>
+    <div><label>Compartment</label><input name="compartment" placeholder="auto from GPS if boundaries loaded"></div>
     <div><label>Location name</label><input name="location_name"></div>
     <div><label>Survey session</label><input name="session_label" placeholder="e.g. Phase IV 2026-27"></div>
     <div><label>Latitude (restricted)</label><input name="lat" inputmode="decimal"></div>
     <div><label>Longitude (restricted)</label><input name="lon" inputmode="decimal"></div>
   </div>
+  <p class="small" id="area"></p>
   <label>Notes</label><textarea name="notes"></textarea>
   <p><button class="primary" id="go">Upload</button></p></form>
   <div id="res"></div>`;
   const files = $("#files"), drop = $("#drop");
+  const uf = $("#f");
+  const findArea = guard(async () => {
+    const lat = parseFloat(uf.elements.lat.value), lon = parseFloat(uf.elements.lon.value);
+    if (isNaN(lat) || isNaN(lon)) { $("#area").textContent = ""; return; }
+    const a = await api(`/api/areas/lookup?lat=${lat}&lon=${lon}`);
+    if (!a.range_name && !a.beat && !a.compartment) { $("#area").textContent = "GPS point is outside the loaded boundary maps (or none are loaded). Type range and beat by hand."; return; }
+    $("#area").innerHTML = `From the boundary map: <b>Range</b> ${esc(a.range_name || "—")} · <b>Beat</b> ${esc(a.beat || "—")} · <b>Compartment</b> ${esc(a.compartment || "—")}. These will be used.`;
+    for (const k of ["range_name", "beat", "compartment"]) if (a[k]) uf.elements[k].value = a[k];
+  });
+  uf.elements.lat.addEventListener("change", findArea); uf.elements.lon.addEventListener("change", findArea);
   let picked = [];
   const show = () => $("#fcount").textContent = picked.length ? `${picked.length} file(s) selected` : "";
   files.addEventListener("change", () => { picked = [...files.files]; show(); });
@@ -149,7 +161,7 @@ async function upload(m) {
       const r = await api("/api/images", { method: "POST", body: fd });
       $("#res").innerHTML = `<div class="card"><h2>Result</h2><table><tr><th>File</th><th>Result</th><th>Details</th></tr>
         ${r.results.map(x => `<tr><td>${esc(x.filename)}</td><td>${x.result === "created" ? pill("added", "good") : x.result === "duplicate" ? pill("duplicate - not added", "poor") : pill("error", "poor")}</td>
-        <td>${esc(x.message || "")}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
+        <td>${esc(x.message || "")}${x.result === "created" && (x.range_name || x.beat || x.compartment) ? `<div class="small">${esc([x.range_name, x.beat, x.compartment && "Compt " + x.compartment].filter(Boolean).join(" / "))}${x.area_source === "kml" ? " (from boundary map)" : ""}</div>` : ""}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
         ${x.image_id ? ` <a href="#/review/${x.image_id}">open #${x.image_id}</a>` : ""} ${x.sha256 ? `<div class="mono muted">SHA-256 ${x.sha256}</div>` : ""}</td></tr>`).join("")}</table>
         <p><a class="btn primary" href="#/queue/crop">Go to crop queue</a></p></div>`;
       picked = []; files.value = ""; show(); nav();
@@ -256,7 +268,7 @@ async function reviewView(m, id) {
       <div class="kv small" style="margin-top:8px">
        <div>Camera / grid</div><div>${esc(img.camera_id)} / ${esc(img.grid_id || "—")}</div>
        <div>Captured</div><div>${fmt(img.captured_at)} <span class="muted">(${esc(img.captured_at_source)})</span></div>
-       <div>Range / beat</div><div>${esc(img.range_name || "—")} / ${esc(img.beat || "—")}</div>
+       <div>Range / beat / compartment</div><div>${esc(img.range_name || "—")} / ${esc(img.beat || "—")} / ${esc(img.compartment || "—")} ${img.area_source === "kml" ? `<span class="muted">(from boundary map)</span>` : ""}</div>
        <div>Location</div><div>${esc(img.location_name || "—")} ${img.lat !== undefined ? `<span class="mono">${img.lat}, ${img.lon}</span>` : (img.gps_restricted ? `<span class="muted">(GPS restricted)</span>` : "")}</div>
        <div>File</div><div>${esc(img.original_filename)} · ${img.width}×${img.height}</div>
        <div>SHA-256</div><div class="mono">${img.sha256}</div>
@@ -424,8 +436,8 @@ async function tigerView(m, id) {
   <div class="grid g2"><div class="card"><h3>Left flank</h3>${gallery(side("left"))}</div><div class="card"><h3>Right flank</h3>${gallery(side("right"))}</div></div>
   ${side("front").length ? `<div class="card"><h3>Front</h3>${gallery(side("front"))}</div>` : ""}
   ${pending.length ? `<div class="card"><h3>Awaiting verification</h3>${gallery(pending)}</div>` : ""}
-  <div class="card"><h3>Range and beat history</h3><table><tr><th>Range</th><th>Beat</th><th>Detections</th><th>First</th><th>Last</th><th>Cameras</th></tr>
-   ${t.range_beat_history.map(r => `<tr><td>${esc(r.range)}</td><td>${esc(r.beat)}</td><td>${r.detections}</td><td>${fmt(r.first)}</td><td>${fmt(r.last)}</td><td>${r.cameras.map(esc).join(", ")}</td></tr>`).join("")}</table></div>
+  <div class="card"><h3>Range, beat and compartment history</h3><table><tr><th>Range</th><th>Beat</th><th>Compartment</th><th>Detections</th><th>First</th><th>Last</th><th>Cameras</th></tr>
+   ${t.range_beat_history.map(r => `<tr><td>${esc(r.range)}</td><td>${esc(r.beat)}</td><td>${esc(r.compartment)}</td><td>${r.detections}</td><td>${fmt(r.first)}</td><td>${fmt(r.last)}</td><td>${r.cameras.map(esc).join(", ")}</td></tr>`).join("")}</table></div>
   <div class="card"><h3>Detection history</h3><table><tr><th>Photo</th><th>Date</th><th>Side</th><th>Camera / grid</th><th>Range / beat</th><th>Status</th></tr>
    ${t.images.map(i => `<tr><td><a href="#/review/${i.id}">#${i.id}</a></td><td>${fmt(i.captured_at)}</td><td>${esc(i.viewpoint)} ${i.is_night_ir ? "(IR)" : ""}</td><td>${esc(i.camera_id)} / ${esc(i.grid_id || "")}</td><td>${esc(i.range_name || "")} / ${esc(i.beat || "")}</td><td>${statusPill(i.status)}</td></tr>`).join("")}</table></div>
   <div class="card"><h3>Verification and approval history</h3><table><tr><th>Photo</th><th>Stage</th><th>Decision</th><th>Officer</th><th>When</th><th>Reason</th></tr>
@@ -447,6 +459,7 @@ async function images(m) {
   m.innerHTML = `<h1>Photos</h1><form id="f" class="card grid g4">
    <div><label>Status</label><select name="status"><option value="">Any</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
    <div><label>Camera ID</label><input name="camera_id"></div><div><label>Range</label><input name="range_name"></div><div><label>Beat</label><input name="beat"></div>
+   <div><label>Compartment</label><input name="compartment"></div>
    <div><label>Side</label><select name="viewpoint"><option value="">Any</option><option>left</option><option>right</option><option>front</option><option>unknown</option></select></div>
    <div><label>Day / night</label><select name="night_ir"><option value="">Any</option><option value="false">Day</option><option value="true">Night / IR</option></select></div>
    <div><label>From</label><input type="date" name="date_from"></div><div><label>To</label><input type="date" name="date_to"></div>
@@ -522,6 +535,8 @@ async function settingsView(m) {
    ${c.enabled ? `<button class="bad" type="button" id="aaoff">Switch auto-accept OFF</button>` : `<button class="warn" type="button" id="aaon">Switch auto-accept ON</button>`}</div>
   </form>
   <p class="small muted">So far: ${c.counts.auto_accepted} auto-accepted, ${c.counts.undone} undone by a biologist, ${c.counts.waiting_spot_check} waiting for a spot-check. Switching off does not undo earlier automatic matches; they stay listed for spot-check.</p></div>`;
+  m.insertAdjacentHTML("beforeend", await boundariesCard());
+  wireBoundaries();
   const f = $("#aa");
   const body = extra => ({ min_inliers: +f.elements.min_inliers.value, min_ratio: +f.elements.min_ratio.value,
     allow_night_ir: f.elements.allow_night_ir.checked, allow_fair_quality: f.elements.allow_fair_quality.checked, reason: f.elements.reason.value, ...extra });
@@ -529,6 +544,48 @@ async function settingsView(m) {
   const on = $("#aaon"), off = $("#aaoff");
   if (on) on.addEventListener("click", guard(async () => { await api("/api/settings/auto-accept", { method: "PUT", json: body({ enabled: true }) }); toast("Auto-accept is ON"); route(); }));
   if (off) off.addEventListener("click", guard(async () => { await api("/api/settings/auto-accept", { method: "PUT", json: body({ enabled: false }) }); toast("Auto-accept is OFF"); route(); }));
+}
+
+async function boundariesCard() {
+  const { layers } = await api("/api/areas");
+  return `<div class="card" id="bnd"><h2>Forest boundaries (KML / KMZ)</h2>
+  <p class="small">Upload the Range, Beat or Compartment boundary map exported from QGIS or Google Earth. Every photo with GPS
+  then gets its Range, Beat and Compartment filled in automatically, including photos already in the system.
+  One compartment map that has Range and Beat columns is enough.</p>
+  ${layers.length ? `<table><tr><th>Map</th><th>Shapes</th><th>Ranges</th><th>Beats</th><th>With compartment</th><th>Loaded</th><th></th></tr>
+   ${layers.map(l => `<tr><td>${esc(l.layer)}</td><td>${l.polygons}</td><td>${l.ranges}</td><td>${l.beats}</td><td>${l.compartments}</td><td>${fmt(l.uploaded_at)}</td>
+   <td><button data-rmlayer="${esc(l.layer)}">Remove</button></td></tr>`).join("")}</table>` : `<p class="muted">No boundary maps loaded yet.</p>`}
+  <p><label>Choose a .kml or .kmz file</label><input type="file" id="kml" accept=".kml,.kmz" style="width:auto"> <button id="kmlprev">Check file</button></p>
+  <div id="kmlres"></div></div>`;
+}
+function wireBoundaries() {
+  const sel = (id, label, fields, pick) => `<div><label>${label} is in column</label><select id="${id}"><option value="">(not in this file)</option>
+    ${Object.entries(fields).map(([k, v]) => `<option value="${esc(k)}" ${k === pick ? "selected" : ""}>${esc(k)} - e.g. ${esc(v.examples.slice(0, 3).join(", "))} (${v.distinct} different)</option>`).join("")}</select></div>`;
+  $("#kmlprev").addEventListener("click", guard(async () => {
+    const file = $("#kml").files[0]; if (!file) throw new Error("Choose a KML or KMZ file first");
+    const fd = new FormData(); fd.append("file", file, file.name);
+    $("#kmlres").innerHTML = `<p class="muted">Reading ${esc(file.name)}…</p>`;
+    const p = await api("/api/areas/preview", { method: "POST", body: fd });
+    $("#kmlres").innerHTML = `<div class="notice ok">Found <b>${p.polygons}</b> boundary shapes${p.skipped ? ` (${p.skipped} points/lines ignored)` : ""}. Check that the columns below are right, then press Import.</div>
+     <div class="grid g3">${sel("mr", "Range", p.fields, p.suggested.range_name)}${sel("mb", "Beat", p.fields, p.suggested.beat)}${sel("mc", "Compartment", p.fields, p.suggested.compartment)}</div>
+     <label>Name of this map</label><input id="mlayer" value="${esc(p.layer)}">
+     <p class="small muted">Importing a map with the same name again replaces the old version (the old one is kept on record).</p>
+     <p><button class="primary" id="kmlimp">Import</button></p>`;
+    $("#kmlimp").addEventListener("click", guard(async () => {
+      const f2 = new FormData(); f2.append("file", file, file.name);
+      f2.append("layer", $("#mlayer").value); f2.append("range_field", $("#mr").value); f2.append("beat_field", $("#mb").value); f2.append("compartment_field", $("#mc").value);
+      $("#kmlimp").disabled = true; $("#kmlimp").textContent = "Importing…";
+      try {
+        const r = await api("/api/areas/import", { method: "POST", body: f2 });
+        toast(`Imported ${r.polygons} shapes. ${r.photos_updated} photo(s) updated.`); route();
+      } finally { const b = $("#kmlimp"); if (b) { b.disabled = false; b.textContent = "Import"; } }
+    }));
+  }));
+  $$("[data-rmlayer]").forEach(b => b.addEventListener("click", guard(async () => {
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = "Click again to remove"; b.classList.add("bad"); return; }
+    const reason = "Removed from Settings";
+    await api("/api/areas/archive", { method: "POST", json: { layer: b.dataset.rmlayer, reason } }); toast("Map removed (kept on record). Photo names stay as they are."); route();
+  })));
 }
 
 // A photo whose file cannot be loaded shows a clear grey box instead of a broken-image icon.

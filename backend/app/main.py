@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .routers import auth, images, tigers
+from .routers import areas, auth, images, tigers
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -22,6 +22,7 @@ app = FastAPI(title="ATR Tiger Identification & Monitoring", version="0.1.0",
 app.include_router(auth.router)
 app.include_router(images.router)
 app.include_router(tigers.router)
+app.include_router(areas.router)
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 

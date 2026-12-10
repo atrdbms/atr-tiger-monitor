@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from .. import audit, auto_accept, services, storage
+from .. import areas, audit, auto_accept, services, storage
 from ..config import settings
 from ..db import SessionLocal, get_db
 from ..models import Image, ImageStatus, Tiger, User, Viewpoint
@@ -72,6 +72,7 @@ async def upload(
     captured_at: str | None = Form(None),
     range_name: str | None = Form(None),
     beat: str | None = Form(None),
+    compartment: str | None = Form(None),
     location_name: str | None = Form(None),
     lat: str | None = Form(None),
     lon: str | None = Form(None),
@@ -127,19 +128,26 @@ async def upload(
             file_size=len(data), width=bgr.shape[1], height=bgr.shape[0], camera_id=camera_id.strip(),
             grid_id=(grid_id or "").strip() or None, captured_at=cap, captured_at_source=src,
             range_name=(range_name or "").strip() or None, beat=(beat or "").strip() or None,
+            compartment=(compartment or "").strip() or None, area_source="form",
             location_name=(location_name or "").strip() or None, location=pt, viewpoint=viewpoint,
             session_label=(session_label or "").strip() or None, notes=notes, status=ImageStatus.processing,
             uploaded_by_id=user.id,
         )
         db.add(img)
         db.flush()
+        area_warnings = areas.apply_to_image(db, img)  # Range / Beat / Compartment from loaded boundaries
         known_hashes.append((img.id, ph))
         audit.log(db, user, "image.upload", "image", img.id,
                   {"filename": name, "sha256": sha, "camera_id": img.camera_id, "near_duplicate_of": near}, ip)
         new_ids.append(img.id)
-        r = {"filename": name, "result": "created", "image_id": img.id, "sha256": sha}
+        r = {"filename": name, "result": "created", "image_id": img.id, "sha256": sha,
+             "range_name": img.range_name, "beat": img.beat, "compartment": img.compartment, "area_source": img.area_source}
+        warns = []
         if near:
-            r["warning"] = f"Looks almost identical to image #{near} (resized or re-saved copy, or a burst frame). Check before reviewing."
+            warns.append(f"Looks almost identical to image #{near} (resized or re-saved copy, or a burst frame). Check before reviewing.")
+        warns += area_warnings
+        if warns:
+            r["warning"] = " ".join(warns)
         results.append(r)
     db.commit()
     if new_ids:
@@ -154,6 +162,7 @@ def list_images(
     camera_id: str | None = None,
     range_name: str | None = None,
     beat: str | None = None,
+    compartment: str | None = None,
     viewpoint: str | None = None,
     night_ir: bool | None = None,
     date_from: str | None = None,
@@ -175,9 +184,11 @@ def list_images(
     if camera_id:
         stmt = stmt.where(Image.camera_id == camera_id)
     if range_name:
-        stmt = stmt.where(Image.range_name == range_name)
+        stmt = stmt.where(Image.range_name.ilike(range_name))
     if beat:
-        stmt = stmt.where(Image.beat == beat)
+        stmt = stmt.where(Image.beat.ilike(beat))
+    if compartment:
+        stmt = stmt.where(Image.compartment.ilike(compartment))
     if viewpoint:
         stmt = stmt.where(Image.viewpoint == Viewpoint(viewpoint))
     if night_ir is not None:
@@ -296,6 +307,7 @@ class MetaIn(BaseModel):
     captured_at: str | None = None
     range_name: str | None = None
     beat: str | None = None
+    compartment: str | None = None
     location_name: str | None = None
     lat: float | None = None
     lon: float | None = None
@@ -312,7 +324,7 @@ def edit_metadata(image_id: int, body: MetaIn, request: Request, user: User = De
     if not body.reason.strip():
         raise HTTPException(422, "Give a reason for the correction")
     changes = {}
-    for f in ("camera_id", "grid_id", "range_name", "beat", "location_name", "session_label", "notes", "viewpoint"):
+    for f in ("camera_id", "grid_id", "range_name", "beat", "compartment", "location_name", "session_label", "notes", "viewpoint"):
         v = getattr(body, f)
         if v is not None and v != getattr(img, f):
             if f == "viewpoint" and img.status in services.FINAL:
@@ -328,6 +340,10 @@ def edit_metadata(image_id: int, body: MetaIn, request: Request, user: User = De
             raise HTTPException(403, "Your role cannot edit GPS")
         changes["location"] = "changed"  # coordinates themselves stay out of the log
         img.location = _point(body.lat, body.lon)
+        for w in areas.apply_to_image(db, img):
+            changes.setdefault("area_warnings", []).append(w)
+    elif any(k in changes for k in ("range_name", "beat", "compartment")):
+        img.area_source = "form"
     audit.log(db, user, "image.edit", "image", img.id, {"changes": changes, "reason": body.reason}, _client_ip(request))
     db.commit()
     return services.image_out(img, user, full=True)

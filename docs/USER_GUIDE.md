@@ -51,6 +51,19 @@ Agreement makes the identity final (a provisional new tiger becomes active). Dis
 ## 5. Disputes (administrator)
 Both opinions are shown. The administrator records the final decision with a reason. All three reviews stay on record.
 
+## 1a. Range, Beat and Compartment from boundary maps (admin, once)
+**Settings → Forest boundaries** → choose the boundary map (.kml or .kmz, as exported from QGIS or
+Google Earth, in latitude/longitude) → **Check file**. The system shows which column holds the Range,
+Beat and Compartment names (for the ATR compartment layer: `RANGE`, `BEAT`, `COMP_NEW`); correct
+them if needed and press **Import**. One compartment map with Range and Beat columns is enough;
+separate Range or Beat maps can be added too (the smallest shape containing the point wins).
+
+After that, every photo with GPS (typed on the upload form or in the photo's EXIF) gets its Range,
+Beat and Compartment filled in automatically, including photos already in the system. If the typed
+names differ from the map, the map is used and the upload result shows a warning. Points outside all
+shapes keep what was typed. Importing a map with the same name again replaces it; removed maps are
+kept on record. Compartment appears in photo details, the Photos filter, tiger profiles and exports.
+
 ## 5a. Auto-accept and spot-check (optional, OFF by default)
 An administrator can switch on **Settings → Auto-accept very strong matches**. Leave it off until the
 matcher has been tested on ATR's own verified camera-trap photos (see

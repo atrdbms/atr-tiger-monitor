@@ -39,6 +39,7 @@ from operators and viewers, a hash-chained **append-only audit log** (the databa
 | Deep re-ID embedding (PyTorch) and training script | Plumbing tested; **needs ATR's labelled photos** to be useful |
 | Automatic tiger detector (MegaDetector plugin) | Code included, **not tested** (weights could not be downloaded in the build environment) |
 | Docker deployment with HTTPS, encrypted backup and restore | Tested end to end |
+| Range / Beat / Compartment from KML/KMZ boundary maps (PostGIS point-in-polygon) | Working, tested (incl. ATR compartment layer, 638 shapes) |
 | Optional auto-accept of very strong matches + spot-check/undo | Working, tested; **OFF by default**, keep off until validated on ATR photos |
 
 **Important:** a first test on 58 real ATR photos (docs/MATCHING_AND_VALIDATION.md) found the built-in matcher

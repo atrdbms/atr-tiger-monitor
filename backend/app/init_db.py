@@ -11,6 +11,9 @@ UPGRADES = [
     "ALTER TABLE images ADD COLUMN IF NOT EXISTS auto_accepted boolean NOT NULL DEFAULT false",
     "ALTER TABLE images ADD COLUMN IF NOT EXISTS auto_checked boolean NOT NULL DEFAULT false",
     "CREATE INDEX IF NOT EXISTS ix_images_auto_accepted ON images (auto_accepted)",
+    "ALTER TABLE images ADD COLUMN IF NOT EXISTS compartment varchar(120)",
+    "ALTER TABLE images ADD COLUMN IF NOT EXISTS area_source varchar(16)",
+    "CREATE INDEX IF NOT EXISTS ix_images_compartment ON images (compartment)",
 ]
 
 PROTECTIONS = [
@@ -34,6 +37,8 @@ PROTECTIONS = [
     """,
     "DROP TRIGGER IF EXISTS images_no_delete ON images;",
     "CREATE TRIGGER images_no_delete BEFORE DELETE ON images FOR EACH ROW EXECUTE FUNCTION atr_block_delete();",
+    "DROP TRIGGER IF EXISTS areas_no_delete ON areas;",
+    "CREATE TRIGGER areas_no_delete BEFORE DELETE ON areas FOR EACH ROW EXECUTE FUNCTION atr_block_delete();",
     "DROP TRIGGER IF EXISTS tigers_no_delete ON tigers;",
     "CREATE TRIGGER tigers_no_delete BEFORE DELETE ON tigers FOR EACH ROW EXECUTE FUNCTION atr_block_delete();",
     # The checksum of an original can never change once recorded.

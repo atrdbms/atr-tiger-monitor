@@ -329,3 +329,79 @@ def test_spot_check_confirm_and_undo(login, tmp_path):
     r = admin.put("/api/settings/auto-accept", json={"enabled": False})
     assert r.status_code == 200 and r.json()["enabled"] is False
     assert admin.get("/api/audit/verify").json()["ok"]
+
+
+# ---------------------------------------------------------------- forest boundaries from KML
+KML = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+<Schema name="c" id="S_c"><SimpleField type="string" name="RANGE"/><SimpleField type="string" name="BEAT"/>
+<SimpleField type="string" name="COMP_NEW"/></Schema>
+{pms}
+<Placemark><name>camera</name><Point><coordinates>78.70,16.30,0</coordinates></Point></Placemark>
+</Document></kml>"""
+PM = """<Placemark><name>{c}</name><ExtendedData><SchemaData schemaUrl="#S_c">
+<SimpleData name="RANGE">{r}</SimpleData><SimpleData name="BEAT">{b}</SimpleData><SimpleData name="COMP_NEW">{c}</SimpleData>
+</SchemaData></ExtendedData><Polygon><outerBoundaryIs><LinearRing><coordinates>{x0},{y0},0 {x1},{y0},0 {x1},{y1},0 {x0},{y1},0 {x0},{y0},0</coordinates>
+</LinearRing></outerBoundaryIs></Polygon></Placemark>"""
+
+
+def _kml(rows):
+    return KML.format(pms="".join(PM.format(r=r, b=b, c=c, x0=x0, y0=y0, x1=x1, y1=y1)
+                                  for r, b, c, (x0, y0, x1, y1) in rows)).encode()
+
+
+def test_kml_boundaries_fill_range_beat_compartment(login, photos, tmp_path):
+    admin, op, bio = login("admin"), login("op"), login("bio1")
+    data = _kml([("Mannanur", "Mannanur (N)", "301", (78.70, 16.30, 78.80, 16.40)),
+                 ("Mannanur", "Mannanur (S)", "302", (78.70, 16.20, 78.80, 16.30))])
+    f = [("file", ("Compartment layer.kml", data, "application/vnd.google-earth.kml+xml"))]
+    assert op.post("/api/areas/preview", files=f).status_code == 403
+    p = admin.post("/api/areas/preview", files=f).json()
+    assert p["polygons"] == 2 and p["skipped"] == 1
+    assert p["suggested"] == {"range_name": "RANGE", "beat": "BEAT", "compartment": "COMP_NEW"}
+    assert admin.post("/api/areas/preview", files=[("file", ("x.kml", b"<html>no</html>", "text/xml"))]).status_code == 422
+    bomb = b'<?xml version="1.0"?><!DOCTYPE k [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><kml>&b;</kml>'
+    assert admin.post("/api/areas/preview", files=[("file", ("b.kml", bomb, "text/xml"))]).status_code == 422
+
+    # existing photo A1 (GPS 16.3412, 78.7891, range typed "Mannanur", beat "Beat 3") gets updated on import
+    r = admin.post("/api/areas/import", files=f, data={"range_field": "RANGE", "beat_field": "BEAT",
+                                                        "compartment_field": "COMP_NEW"}).json()
+    assert r["polygons"] == 2 and r["photos_updated"] >= 1
+    a1 = bio.get(f"/api/images/{S['A1']}").json()
+    assert (a1["range_name"], a1["beat"], a1["compartment"], a1["area_source"]) == ("Mannanur", "Mannanur (N)", "301", "kml")
+
+    assert op.get("/api/areas/lookup?lat=16.25&lon=78.75").json() == {"range_name": "Mannanur", "beat": "Mannanur (S)", "compartment": "302"}
+    assert op.get("/api/areas/lookup?lat=10&lon=70").json() == {"range_name": None, "beat": None, "compartment": None}
+
+    # new upload: typed beat is wrong -> boundary wins, with a warning
+    p2, box = _new_photo_of_tiger_a(tmp_path, 41)
+    res = upload(op, p2, lat="16.25", lon="78.75", beat="Wrong beat")
+    assert (res["beat"], res["compartment"]) == ("Mannanur (S)", "302")
+    assert "Wrong beat" in res["warning"]
+    # outside every boundary: typed values kept, warning shown
+    p3, _ = _new_photo_of_tiger_a(tmp_path, 42)
+    res = upload(op, p3, lat="12.0", lon="77.0")
+    assert res["range_name"] == "Mannanur" and res["area_source"] == "form" and "outside" in res["warning"]
+
+    # filters and exports
+    items = bio.get("/api/images?compartment=302").json()["items"]
+    assert [i["compartment"] for i in items] == ["302"]
+    csv_text = bio.get("/api/export/detections.csv").text
+    assert "compartment" in csv_text.splitlines()[0] and ",301," in csv_text
+
+    # re-import of the same map replaces (archives) the old one; KMZ works
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("doc.kml", _kml([("Mannanur", "Mannanur (N)", "301A", (78.70, 16.30, 78.80, 16.40))]))
+    r = admin.post("/api/areas/import", files=[("file", ("Compartment layer.kmz", buf.getvalue(), "application/zip"))],
+                   data={"layer": "Compartment layer.kml", "range_field": "RANGE", "beat_field": "BEAT",
+                         "compartment_field": "COMP_NEW"}).json()
+    assert r["replaced"] == 2 and r["polygons"] == 1
+    assert bio.get(f"/api/images/{S['A1']}").json()["compartment"] == "301A"
+    layers = admin.get("/api/areas").json()["layers"]
+    assert len(layers) == 1 and layers[0]["polygons"] == 1
+    assert admin.post("/api/areas/archive", json={"layer": "Compartment layer.kml", "reason": "test"}).json()["archived"] == 1
+    assert admin.get("/api/areas").json()["layers"] == []
+    assert admin.get("/api/audit/verify").json()["ok"]

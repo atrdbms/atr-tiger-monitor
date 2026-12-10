@@ -11,3 +11,4 @@ Pillow>=10.3
 bcrypt>=4.1
 PyJWT>=2.8
 pydantic>=2.6
+defusedxml>=0.7  # safe KML parsing

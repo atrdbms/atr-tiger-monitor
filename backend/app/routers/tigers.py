@@ -61,8 +61,8 @@ def tiger_profile(tiger_id: int, user: User = Depends(current_user), db: Session
     verified = [i for i in imgs if i.status in VERIFIED]
     ranges: dict[tuple, dict] = {}
     for i in verified:
-        k = (i.range_name or "—", i.beat or "—")
-        e = ranges.setdefault(k, {"range": k[0], "beat": k[1], "detections": 0, "first": None, "last": None, "cameras": set()})
+        k = (i.range_name or "—", i.beat or "—", i.compartment or "—")
+        e = ranges.setdefault(k, {"range": k[0], "beat": k[1], "compartment": k[2], "detections": 0, "first": None, "last": None, "cameras": set()})
         e["detections"] += 1
         e["cameras"].add(i.camera_id)
         if i.captured_at:
@@ -253,6 +253,7 @@ def _rows(db: Session, user: User):
         r = {"image_id": i.id, "tiger_code": i.tiger.code if i.tiger else "", "side": i.viewpoint.value,
              "captured_at": i.captured_at.isoformat() if i.captured_at else "", "camera_id": i.camera_id,
              "grid_id": i.grid_id or "", "range": i.range_name or "", "beat": i.beat or "",
+             "compartment": i.compartment or "",
              "night_ir": i.is_night_ir, "quality": i.quality_grade,
              "verified_by": ("auto, spot-checked" if i.auto_checked else "auto, NOT yet checked") if i.auto_accepted else "people",
              "sha256": i.sha256}
@@ -266,7 +267,7 @@ def _rows(db: Session, user: User):
 def export_csv(request: Request, user: User = Depends(require("export")), db: Session = Depends(get_db)):
     rows = list(_rows(db, user))
     buf = io.StringIO()
-    cols = ["image_id", "tiger_code", "side", "captured_at", "camera_id", "grid_id", "range", "beat", "night_ir", "quality",
+    cols = ["image_id", "tiger_code", "side", "captured_at", "camera_id", "grid_id", "range", "beat", "compartment", "night_ir", "quality",
             "verified_by", "sha256"] + (["lat", "lon"] if can(user, "view_gps") else [])
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()

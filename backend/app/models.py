@@ -13,7 +13,7 @@ from __future__ import annotations
 import enum
 from datetime import datetime
 
-from geoalchemy2 import Geography
+from geoalchemy2 import Geography, Geometry
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -143,6 +143,8 @@ class Image(SoftDelete, Base):
     captured_at_source: Mapped[str] = mapped_column(String(16), default="form")  # form / exif
     range_name: Mapped[str | None] = mapped_column(String(120), index=True)
     beat: Mapped[str | None] = mapped_column(String(120), index=True)
+    compartment: Mapped[str | None] = mapped_column(String(120), index=True)
+    area_source: Mapped[str | None] = mapped_column(String(16))  # kml (from boundaries + GPS) / form (typed)
     location_name: Mapped[str | None] = mapped_column(String(200))
     location = mapped_column(Geography(geometry_type="POINT", srid=4326), nullable=True)  # restricted
     viewpoint: Mapped[Viewpoint] = mapped_column(Enum(Viewpoint, name="viewpoint"), default=Viewpoint.unknown)
@@ -219,6 +221,24 @@ class AuditLog(Base):
     row_hash: Mapped[str] = mapped_column(String(64))
 
 
+class Area(SoftDelete, Base):
+    """One forest boundary polygon imported from a KML/KMZ file. A polygon can carry any of
+    Range, Beat and Compartment (e.g. a compartment layer whose attributes also name the beat and
+    range, or a separate range layer). Replaced boundaries are archived, never deleted."""
+
+    __tablename__ = "areas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    layer: Mapped[str] = mapped_column(String(200), index=True)  # import label, e.g. "Compartment layer.kml"
+    range_name: Mapped[str | None] = mapped_column(String(120))
+    beat: Mapped[str | None] = mapped_column(String(120))
+    compartment: Mapped[str | None] = mapped_column(String(120))
+    geom = mapped_column(Geometry(geometry_type="MULTIPOLYGON", srid=4326, spatial_index=True))
+    area_m2: Mapped[float | None] = mapped_column(Float)
+    attributes: Mapped[dict | None] = mapped_column(JSON)
+    uploaded_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class AppSetting(Base):
     """Settings an admin can change from the web page (every change is audit-logged)."""
 
@@ -238,6 +258,6 @@ class Counter(Base):
 
 
 __all__ = [
-    "AppSetting", "AuditLog", "Counter", "Decision", "Image", "ImageStatus", "Mark", "Review", "Role",
+    "AppSetting", "Area", "AuditLog", "Counter", "Decision", "Image", "ImageStatus", "Mark", "Review", "Role",
     "Tiger", "TigerStatus", "User", "Viewpoint", "UniqueConstraint",
 ]
