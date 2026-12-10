@@ -11,6 +11,10 @@
 ## 1. Upload (operator)
 **Upload** → choose all photos from one camera card → fill in camera ID, grid, range, beat, location, GPS
 and body side → **Upload**.
+- **Whole folders**: press **Choose a folder** (or drag folders onto the box). Sub-folders are included and
+  non-photo files are skipped. If the card is sorted into one folder per camera, tick **Use each photo's
+  folder name as its Camera ID**. Photos are sent 10 at a time with a progress bar; **Stop after this batch**
+  pauses it, and choosing the same folder again continues (already uploaded photos show as duplicates).
 - The date and time come from the photo's EXIF when the camera wrote it; otherwise from the form.
 - *Duplicate - not added*: that exact file is already in the system (same SHA-256). Nothing is created.
   This prevents one photo from producing two tiger IDs.

@@ -116,10 +116,14 @@ async function upload(m) {
   m.innerHTML = `<h1>Upload camera-trap photos</h1>
   <div class="notice">The original file is stored unchanged with its SHA-256 checksum. Exact copies of a photo already in the system are refused automatically, and near-identical copies are flagged.</div>
   <form id="f" class="card">
-  <div class="drop" id="drop">Drop photos here or <input type="file" id="files" name="files" multiple accept=".jpg,.jpeg,.png,.tif,.tiff" style="width:auto"></div>
-  <p class="small muted" id="fcount"></p>
+  <div class="drop" id="drop"><b>Drop photos or whole folders here</b><br>
+    <span class="small muted">or</span> <label class="btn" style="display:inline-block">Choose photos<input type="file" id="files" multiple accept=".jpg,.jpeg,.png,.tif,.tiff" hidden></label>
+    <label class="btn" style="display:inline-block">Choose a folder<input type="file" id="folder" webkitdirectory multiple hidden></label>
+    <div class="small muted">Sub-folders are included. Only JPG, PNG and TIFF photos are uploaded; other files are skipped.</div></div>
+  <p class="small" id="fcount"></p>
+  <label id="byfolder-l" hidden><input type="checkbox" id="byfolder" style="width:auto"> Use each photo's folder name as its Camera ID (for cards sorted into one folder per camera)</label>
   <div class="grid g4">
-    <div><label>Camera ID *</label><input name="camera_id" required></div>
+    <div><label>Camera ID *</label><input name="camera_id"></div>
     <div><label>Grid ID</label><input name="grid_id"></div>
     <div><label>Date and time (used if the photo has no EXIF time)</label><input name="captured_at" type="datetime-local"></div>
     <div><label>Body side shown</label><select name="viewpoint"><option value="unknown">Unknown / mixed</option><option value="left">Left flank</option><option value="right">Right flank</option><option value="front">Front</option></select></div>
@@ -133,9 +137,10 @@ async function upload(m) {
   </div>
   <p class="small" id="area"></p>
   <label>Notes</label><textarea name="notes"></textarea>
-  <p><button class="primary" id="go">Upload</button></p></form>
+  <p class="row"><button class="primary" id="go">Upload</button> <button type="button" id="stop" hidden>Stop after this batch</button></p>
+  <div id="prog" hidden><div class="bar"><div id="barin"></div></div><p class="small" id="progt"></p></div></form>
   <div id="res"></div>`;
-  const files = $("#files"), drop = $("#drop");
+  const files = $("#files"), folder = $("#folder"), drop = $("#drop");
   const uf = $("#f");
   const findArea = guard(async () => {
     const lat = parseFloat(uf.elements.lat.value), lon = parseFloat(uf.elements.lon.value);
@@ -146,26 +151,101 @@ async function upload(m) {
     for (const k of ["range_name", "beat", "compartment"]) if (a[k]) uf.elements[k].value = a[k];
   });
   uf.elements.lat.addEventListener("change", findArea); uf.elements.lon.addEventListener("change", findArea);
-  let picked = [];
-  const show = () => $("#fcount").textContent = picked.length ? `${picked.length} file(s) selected` : "";
-  files.addEventListener("change", () => { picked = [...files.files]; show(); });
-  drop.addEventListener("dragover", e => { e.preventDefault(); });
-  drop.addEventListener("drop", e => { e.preventDefault(); picked = [...e.dataTransfer.files]; show(); });
+  const IMG = /\.(jpe?g|png|tiff?)$/i;
+  const dirOf = path => { const parts = (path || "").split("/").filter(Boolean); return parts.length > 1 ? parts[parts.length - 2] : ""; };
+  let picked = [], skipped = 0;  // [{file, path}]
+  const setPicked = list => {
+    const ok = list.filter(x => IMG.test(x.file.name) && !x.file.name.startsWith("."));
+    skipped = list.length - ok.length;
+    ok.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+    picked = ok; show();
+  };
+  const show = () => {
+    const dirs = new Set(picked.map(x => dirOf(x.path)).filter(Boolean));
+    const mb = picked.reduce((a, x) => a + x.file.size, 0) / 1048576;
+    $("#fcount").textContent = picked.length ? `${picked.length} photo(s) selected (${mb.toFixed(0)} MB)${dirs.size ? ` in ${dirs.size} folder(s)` : ""}${skipped ? `, ${skipped} other file(s) skipped` : ""}.` : (skipped ? `No photos found (${skipped} other files).` : "");
+    $("#byfolder-l").hidden = dirs.size < 1;
+  };
+  files.addEventListener("change", () => { setPicked([...files.files].map(f => ({ file: f, path: f.name }))); });
+  folder.addEventListener("change", () => { setPicked([...folder.files].map(f => ({ file: f, path: f.webkitRelativePath || f.name }))); });
+  // Dropped folders: walk them with the File System entries API
+  const walk = (entry, path, out) => new Promise(res => {
+    if (entry.isFile) entry.file(f => { out.push({ file: f, path: path + f.name }); res(); }, () => res());
+    else if (entry.isDirectory) {
+      const rd = entry.createReader(), all = [];
+      const more = () => rd.readEntries(async ents => {
+        if (!ents.length) { for (const e of all) await walk(e, path + entry.name + "/", out); res(); }
+        else { all.push(...ents); more(); }
+      }, () => res());
+      more();
+    } else res();
+  });
+  drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", guard(async e => {
+    e.preventDefault(); drop.classList.remove("over");
+    const items = [...(e.dataTransfer.items || [])].map(i => i.webkitGetAsEntry && i.webkitGetAsEntry()).filter(Boolean);
+    $("#fcount").textContent = "Reading folders…";
+    if (items.length) { const out = []; for (const it of items) await walk(it, "", out); setPicked(out); }
+    else setPicked([...e.dataTransfer.files].map(f => ({ file: f, path: f.name })));
+  }));
+  let stopping = false;
+  $("#stop").addEventListener("click", () => { stopping = true; $("#stop").textContent = "Stopping…"; });
+  const row = x => `<tr><td>${esc(x.filename)}</td><td>${x.result === "created" ? pill("added", "good") : x.result === "duplicate" ? pill("duplicate - not added", "poor") : pill("error", "poor")}</td>
+        <td>${esc(x.message || "")}${x.result === "created" && (x.camera_id || x.range_name || x.beat || x.compartment) ? `<div class="small">${esc([x.camera_id, x.range_name, x.beat, x.compartment && "Compt " + x.compartment].filter(Boolean).join(" / "))}${x.area_source === "kml" ? " (area from boundary map)" : ""}</div>` : ""}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
+        ${x.image_id ? ` <a href="#/review/${x.image_id}">open #${x.image_id}</a>` : ""}</td></tr>`;
   $("#f").addEventListener("submit", guard(async e => {
     e.preventDefault();
-    if (!picked.length) throw new Error("Choose at least one photo");
-    const fd = new FormData(e.target); fd.delete("files");
-    picked.forEach(f => fd.append("files", f, f.name));
-    $("#go").disabled = true; $("#go").textContent = "Uploading…";
+    if (!picked.length) throw new Error("Choose photos or a folder first");
+    const byFolder = $("#byfolder").checked && !$("#byfolder-l").hidden;
+    if (!byFolder && !e.target.elements.camera_id.value.trim()) throw new Error("Enter the Camera ID (or tick 'Use each photo's folder name as its Camera ID')");
+    if (byFolder && picked.some(x => !dirOf(x.path))) throw new Error("Some photos are not inside a folder. Untick the folder option or type a Camera ID.");
+    const base = [...new FormData(e.target)];
+    // batches: one camera per batch, at most 10 photos or ~150 MB
+    const batches = [];
+    for (const x of picked) {
+      const cam = byFolder ? dirOf(x.path) : null;
+      let b = batches[batches.length - 1];
+      if (!b || b.cam !== cam || b.items.length >= 10 || b.bytes + x.file.size > 150 * 1048576) { b = { cam, items: [], bytes: 0 }; batches.push(b); }
+      b.items.push(x); b.bytes += x.file.size;
+    }
+    const total = picked.length, results = [];
+    let done = 0;
+    stopping = false;
+    $("#go").disabled = true; $("#stop").hidden = false; $("#stop").textContent = "Stop after this batch"; $("#prog").hidden = false;
+    const tally = () => {
+      const c = k => results.filter(r => r.result === k).length;
+      $("#barin").style.width = `${Math.round(100 * done / total)}%`;
+      $("#progt").textContent = `${done} of ${total} uploaded · ${c("created")} added · ${c("duplicate")} duplicates · ${c("error")} errors`;
+    };
+    tally();
     try {
-      const r = await api("/api/images", { method: "POST", body: fd });
-      $("#res").innerHTML = `<div class="card"><h2>Result</h2><table><tr><th>File</th><th>Result</th><th>Details</th></tr>
-        ${r.results.map(x => `<tr><td>${esc(x.filename)}</td><td>${x.result === "created" ? pill("added", "good") : x.result === "duplicate" ? pill("duplicate - not added", "poor") : pill("error", "poor")}</td>
-        <td>${esc(x.message || "")}${x.result === "created" && (x.range_name || x.beat || x.compartment) ? `<div class="small">${esc([x.range_name, x.beat, x.compartment && "Compt " + x.compartment].filter(Boolean).join(" / "))}${x.area_source === "kml" ? " (from boundary map)" : ""}</div>` : ""}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
-        ${x.image_id ? ` <a href="#/review/${x.image_id}">open #${x.image_id}</a>` : ""} ${x.sha256 ? `<div class="mono muted">SHA-256 ${x.sha256}</div>` : ""}</td></tr>`).join("")}</table>
-        <p><a class="btn primary" href="#/queue/crop">Go to crop queue</a></p></div>`;
-      picked = []; files.value = ""; show(); nav();
-    } finally { $("#go").disabled = false; $("#go").textContent = "Upload"; }
+      for (const b of batches) {
+        if (stopping) break;
+        const fd = new FormData();
+        for (const [k, v] of base) if (k !== "camera_id" || !b.cam) fd.append(k, v);
+        if (b.cam) fd.append("camera_id", b.cam);
+        b.items.forEach(x => fd.append("files", x.file, x.file.name));
+        let r;
+        for (let attempt = 1; ; attempt++) {
+          try { r = await api("/api/images", { method: "POST", body: fd }); break; }
+          catch (err) {
+            if (attempt >= 3 || /sign in/i.test(err.message)) { r = { results: b.items.map(x => ({ filename: x.path, result: "error", message: err.message })) }; break; }
+            await new Promise(ok => setTimeout(ok, 2000 * attempt));
+          }
+        }
+        r.results.forEach((x, i) => { x.filename = b.items[i] ? b.items[i].path : x.filename; if (b.cam) x.camera_id = b.cam; });
+        results.push(...r.results); done += b.items.length; tally();
+      }
+    } finally { $("#go").disabled = false; $("#stop").hidden = true; }
+    const stoppedAt = done < total ? `<div class="notice warn">Stopped: ${total - done} photo(s) were not sent. Choose the same folder again to continue; photos already uploaded are recognised as duplicates and skipped.</div>` : "";
+    const order = { error: 0, created: 1, duplicate: 2 };
+    results.sort((a, b) => (order[a.result] ?? 3) - (order[b.result] ?? 3));
+    $("#res").innerHTML = `<div class="card"><h2>Result</h2>${stoppedAt}<p>${$("#progt").textContent}</p>
+      <table><tr><th>File</th><th>Result</th><th>Details</th></tr>${results.slice(0, 500).map(row).join("")}</table>
+      ${results.length > 500 ? `<p class="muted">Showing the first 500 of ${results.length}.</p>` : ""}
+      <p><a class="btn primary" href="#/queue/crop">Go to crop queue</a></p></div>`;
+    picked = []; skipped = 0; files.value = ""; folder.value = ""; show(); nav();
   }));
 }
 
