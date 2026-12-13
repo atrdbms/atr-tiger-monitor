@@ -1,5 +1,32 @@
 # User guide
 
+## 0. Signing in with 2-step sign-in (all users)
+
+2-step sign-in means you need your password **and** a 6-digit code from a free app on your phone.
+Someone who steals or guesses your password still cannot get in.
+
+Set it up once (about 2 minutes):
+
+1. On your phone, install **Google Authenticator** or **Microsoft Authenticator** (free, Play Store / App Store).
+2. Sign in to the ATR system and open **My account** (top menu). Press **Start setup**.
+3. In the authenticator app press **+**, then:
+   - on a computer: choose "Scan a QR code" and point the phone at the picture;
+   - on the same phone: press **Open authenticator app**;
+   - or choose "Enter a setup key" and type the key shown.
+4. Type the 6-digit code from the app and press **Switch on**.
+5. **Save the 10 backup codes** (write them on paper, or download the file and keep it safe, not on the same phone).
+   Each backup code works once, if your phone is lost.
+
+Every sign-in after that: username, password, then the newest 6-digit code from the app. The code changes every 30 seconds.
+
+Problems:
+- "Wrong code": make sure the phone's date and time are set to **automatic**, and type the newest code.
+- Lost or new phone: use a backup code, or ask an admin to press **Reset** in the 2-step column on the **Users** page. Then set it up again.
+- After 8 wrong passwords or codes the account waits 15 minutes. An admin can unlock it at once by resetting the password.
+
+Admins: **Settings > 2-step sign-in** can make it compulsory for admins or for everyone. Switch it on for your own account first.
+People without it are then sent to **My account** to set it up, and can do nothing else until they have.
+
 ## Roles
 | Role | Can |
 |---|---|

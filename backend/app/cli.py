@@ -2,6 +2,7 @@
 
   python -m app.cli init-db
   python -m app.cli create-user <username> <role> "<Full Name>"   (prompts for password)
+  python -m app.cli reset-2fa <username>      (lost phone: removes 2-step sign-in and unlocks the account)
   python -m app.cli verify-originals
   python -m app.cli verify-audit
   python -m app.cli rebuild-work-files       (re-make previews and match features from originals, e.g. after a restore)
@@ -45,6 +46,19 @@ def main(argv: list[str]) -> int:
             audit.log(db, None, "user.create", "user", u.id, {"username": username, "role": role.value, "via": "cli"})
             db.commit()
             print(f"Created {role.value} '{username}'")
+        elif cmd == "reset-2fa":
+            from . import twofactor
+
+            u = db.execute(select(User).where(User.username == argv[1].lower())).scalar()
+            if u is None:
+                print(f"No user '{argv[1]}'")
+                return 1
+            twofactor.clear(u)
+            u.session_version = (u.session_version or 0) + 1
+            u.failed_logins, u.locked_until = 0, None
+            audit.log(db, None, "user.2fa_reset", "user", u.id, {"username": u.username, "via": "cli"})
+            db.commit()
+            print(f"2-step sign-in removed for '{u.username}'. They sign in with their password and set it up again.")
         elif cmd == "verify-originals":
             bad = 0
             for img in db.execute(select(Image)).scalars():

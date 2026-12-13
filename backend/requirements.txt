@@ -12,3 +12,4 @@ bcrypt>=4.1
 PyJWT>=2.8
 pydantic>=2.6
 defusedxml>=0.7  # safe KML parsing
+segno>=1.6  # QR code for 2-step sign-in setup (pure Python, works offline)
