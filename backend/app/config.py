@@ -43,8 +43,8 @@ class Settings:
     )
     detector: str = field(default_factory=lambda: os.environ.get("ATR_DETECTOR", "none"))  # none | megadetector
     # Memory for keeping photo features ready for matching, per server worker (MB).
-    # About 0.8 MB per photo: 400 MB keeps ~500 photos. Lower it on a small machine.
-    feature_cache_mb: int = field(default_factory=lambda: int(os.environ.get("ATR_FEATURE_CACHE_MB", "400")))
+    # About 0.8 MB per photo: 250 MB keeps ~300 photos. Lower it on a small machine.
+    feature_cache_mb: int = field(default_factory=lambda: int(os.environ.get("ATR_FEATURE_CACHE_MB", "250")))
     # Photos processed at the same time per worker. Matching is CPU-heavy; running many
     # uploads in parallel only makes every page slow.
     pipeline_jobs: int = field(default_factory=lambda: int(os.environ.get("ATR_PIPELINE_JOBS", "1")))
