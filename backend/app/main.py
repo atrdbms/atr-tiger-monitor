@@ -40,9 +40,21 @@ async def security_headers(request: Request, call_next):
     return resp
 
 
+def _rss_mb() -> float | None:
+    try:
+        for line in open("/proc/self/status"):
+            if line.startswith("VmRSS:"):
+                return round(int(line.split()[1]) / 1024, 1)
+    except OSError:
+        pass
+    return None
+
+
 @app.get("/api/health")
 def health():
-    return {"ok": True, "matcher": settings.matcher, "detector": settings.detector}
+    from .pipeline import features
+    return {"ok": True, "matcher": settings.matcher, "detector": settings.detector,
+            "worker_memory_mb": _rss_mb(), "feature_cache": features.cache_info()}
 
 
 @app.exception_handler(ValueError)

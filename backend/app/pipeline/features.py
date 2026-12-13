@@ -11,8 +11,9 @@ verified, labelled photos.
 """
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -75,16 +76,78 @@ def save(image_id: int, f: Features) -> None:
     tmp = p.with_suffix(".tmp.npz")
     np.savez_compressed(tmp, **arrays)
     tmp.replace(p)
-    load.cache_clear()
+    _cache_drop(image_id)
 
 
-@lru_cache(maxsize=4096)
+# In-memory cache of loaded feature files, limited by SIZE (not by count).
+# Each photo's features take about 0.8 MB in memory. The old cache kept up to 4096 of them
+# per server worker (about 3 GB each, 6 GB for two workers), so memory grew all day as more
+# photos were compared, until the machine began swapping and everything became slow.
+# Entries are keyed by the file's modification time, so a photo that was reprocessed in the
+# other worker is re-read instead of using old features.
+_cache: OrderedDict[int, tuple[int, int, Features]] = OrderedDict()
+_cache_bytes = 0
+_cache_lock = threading.Lock()
+
+
+def _nbytes(f: Features) -> int:
+    return int(f.pts.nbytes + f.desc.nbytes + (f.embedding.nbytes if f.embedding is not None else 0)) + 256
+
+
+def _cache_drop(image_id: int) -> None:
+    global _cache_bytes
+    with _cache_lock:
+        hit = _cache.pop(image_id, None)
+        if hit is not None:
+            _cache_bytes -= hit[1]
+
+
+def cache_clear() -> None:
+    global _cache_bytes
+    with _cache_lock:
+        _cache.clear()
+        _cache_bytes = 0
+
+
+def cache_info() -> dict:
+    with _cache_lock:
+        return {"entries": len(_cache), "mb": round(_cache_bytes / 2**20, 1),
+                "limit_mb": settings.feature_cache_mb}
+
+
 def load(image_id: int) -> Features | None:
+    global _cache_bytes
     p = path_for(image_id)
-    if not p.exists():
+    try:
+        mtime = p.stat().st_mtime_ns
+    except (FileNotFoundError, NotADirectoryError):
+        _cache_drop(image_id)
         return None
-    z = np.load(p)
-    return Features(z["pts"], z["desc"].astype(np.float32), tuple(int(v) for v in z["size"]), z["emb"] if "emb" in z else None)
+    with _cache_lock:
+        hit = _cache.get(image_id)
+        if hit is not None and hit[0] == mtime:
+            _cache.move_to_end(image_id)
+            return hit[2]
+    with np.load(p) as z:
+        f = Features(z["pts"].copy(), z["desc"].astype(np.float32), tuple(int(v) for v in z["size"]),
+                     z["emb"].copy() if "emb" in z else None)
+    limit = settings.feature_cache_mb * 2**20
+    size = _nbytes(f)
+    if size > limit:
+        return f
+    with _cache_lock:
+        old = _cache.pop(image_id, None)
+        if old is not None:
+            _cache_bytes -= old[1]
+        _cache[image_id] = (mtime, size, f)
+        _cache_bytes += size
+        while _cache_bytes > limit and _cache:
+            _, (_, s, _) = _cache.popitem(last=False)
+            _cache_bytes -= s
+    return f
+
+
+load.cache_clear = cache_clear  # old name, kept for scripts that call it
 
 
 @dataclass
