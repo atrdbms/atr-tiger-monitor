@@ -171,6 +171,7 @@ Photos, users and history are kept.
 | Photos show "Photo file missing" | See the section of that name below. |
 | Uploads fail with an error | Check step 2's second line was run, and that the disk is not full (`df -h /srv/atr`). |
 | Something else | Collect the log with `sudo docker compose -f deploy/docker-compose.yml logs app --tail 200` and send it to whoever supports the system. |
+| System gets slow after running a long time | Check memory with `free -h` and `sudo docker stats --no-stream`. The app keeps at most about 250 MB of photo data per worker (setting `ATR_FEATURE_CACHE_MB` in `deploy/.env`); give the VM at least 4 GB RAM. Regular restarts should not be needed. |
 | Disk filling up | Add disk space to `/srv/atr`. Never delete files inside `/srv/atr/data`: they are the evidence originals. |
 
 **Starting again from empty (test installs only)**

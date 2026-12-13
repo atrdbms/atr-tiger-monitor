@@ -19,6 +19,7 @@ os.environ["ATR_DATABASE_URL"] = os.environ.get(
     "ATR_TEST_DATABASE_URL", "postgresql+psycopg://atr:atrdev@localhost:5432/atr_test"
 )
 os.environ["ATR_DATA_DIR"] = tempfile.mkdtemp(prefix="atr_test_data_")
+os.environ["ATR_PIPELINE_JOBS"] = "0"  # process uploads inside the request, so tests can check results
 os.environ["ATR_SECRET_KEY"] = "test-secret-key-with-enough-length-0123456789"
 
 

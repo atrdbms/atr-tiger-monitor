@@ -42,6 +42,12 @@ class Settings:
         default_factory=lambda: os.environ.get("ATR_EMBEDDING_MODEL", "hf-hub:BVRA/MegaDescriptor-L-384")
     )
     detector: str = field(default_factory=lambda: os.environ.get("ATR_DETECTOR", "none"))  # none | megadetector
+    # Memory for keeping photo features ready for matching, per server worker (MB).
+    # About 0.8 MB per photo: 250 MB keeps ~300 photos. Lower it on a small machine.
+    feature_cache_mb: int = field(default_factory=lambda: int(os.environ.get("ATR_FEATURE_CACHE_MB", "250")))
+    # Photos processed at the same time per worker. Matching is CPU-heavy; running many
+    # uploads in parallel only makes every page slow.
+    pipeline_jobs: int = field(default_factory=lambda: int(os.environ.get("ATR_PIPELINE_JOBS", "1")))
     max_refs_per_tiger_side: int = field(default_factory=lambda: int(os.environ.get("ATR_MAX_REFS", "12")))
 
     # Quality gates (see pipeline/quality.py). Values tuned on synthetic data; re-tune on ATR photos.

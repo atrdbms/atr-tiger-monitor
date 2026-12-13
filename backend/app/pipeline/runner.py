@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from sqlalchemy import or_, select
@@ -21,6 +22,28 @@ from .preprocess import apply_crop, detect_info_strips, is_infrared
 from .quality import assess
 
 log = logging.getLogger("atr.pipeline")
+
+# Background work (processing uploads, updating suggestions) runs on its own small set of
+# threads, one job after another. Before, every upload batch and every review decision started
+# its own CPU-heavy job on the web server's threads, so a big folder upload could make all
+# pages wait. Jobs wait here in order instead.
+# ATR_PIPELINE_JOBS=0 runs the work straight away instead (used by the tests).
+_jobs = (ThreadPoolExecutor(max_workers=settings.pipeline_jobs, thread_name_prefix="atr-job")
+         if settings.pipeline_jobs > 0 else None)
+
+
+def submit(fn, *args) -> None:
+    """Queue background work; returns at once."""
+    def run():
+        try:
+            fn(*args)
+        except Exception:
+            log.exception("background job %s failed", getattr(fn, "__name__", fn))
+    if _jobs is None:
+        run()
+    else:
+        _jobs.submit(run)
+
 
 IDENTIFIED = (ImageStatus.confirmed, ImageStatus.new_tiger, ImageStatus.awaiting_second_review)
 UNRESOLVED = (ImageStatus.pending_review, ImageStatus.uncertain, ImageStatus.awaiting_second_review, ImageStatus.disputed)

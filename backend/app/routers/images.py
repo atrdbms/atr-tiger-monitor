@@ -31,6 +31,7 @@ def _process_bg(ids: list[int]) -> None:
     try:
         for i in ids:
             runner.process_image(db, i)
+            db.expunge_all()  # do not keep every processed photo in memory until the batch ends
     except Exception:
         logging.getLogger("atr").exception("background processing failed")
     finally:
@@ -151,7 +152,7 @@ async def upload(
         results.append(r)
     db.commit()
     if new_ids:
-        background.add_task(_process_bg, new_ids)
+        background.add_task(runner.submit, _process_bg, new_ids)
     return {"results": results}
 
 
@@ -297,7 +298,7 @@ def set_crop(image_id: int, body: CropIn, request: Request, background: Backgrou
         img.viewpoint, img.viewpoint_source = body.viewpoint, "operator"
     img.status = ImageStatus.processing
     db.commit()
-    background.add_task(_process_bg, [img.id])
+    background.add_task(runner.submit, _process_bg, [img.id])
     return {"ok": True}
 
 
@@ -353,7 +354,7 @@ def edit_metadata(image_id: int, body: MetaIn, request: Request, user: User = De
 def reprocess(image_id: int, background: BackgroundTasks, user: User = Depends(require("set_crop")), db: Session = Depends(get_db)):
     img = _get(db, image_id)
     if img.status in (ImageStatus.pending_review, ImageStatus.uncertain, ImageStatus.failed):
-        background.add_task(_refresh_or_process, img.id)
+        background.add_task(runner.submit, _refresh_or_process, img.id)
         return {"ok": True}
     raise HTTPException(409, "Only unverified photos can be reprocessed")
 
@@ -432,7 +433,7 @@ def review(image_id: int, body: ReviewIn, request: Request, background: Backgrou
     services.first_review(db, user, img, body.model_dump(), _client_ip(request))
     db.commit()
     db.refresh(img)
-    background.add_task(_after_decision, img.id, _queue_ids(db, img.id))
+    background.add_task(runner.submit, _after_decision, img.id, _queue_ids(db, img.id))
     return services.image_out(img, user, full=True)
 
 
@@ -450,7 +451,7 @@ def second(image_id: int, body: SecondIn, request: Request, background: Backgrou
     services.second_review(db, user, img, body.model_dump(), _client_ip(request))
     db.commit()
     db.refresh(img)
-    background.add_task(_after_decision, img.id, _queue_ids(db, img.id))
+    background.add_task(runner.submit, _after_decision, img.id, _queue_ids(db, img.id))
     return services.image_out(img, user, full=True)
 
 
@@ -468,7 +469,7 @@ def resolve(image_id: int, body: ResolveIn, request: Request, background: Backgr
     services.resolve_dispute(db, user, img, body.model_dump(), _client_ip(request))
     db.commit()
     db.refresh(img)
-    background.add_task(_after_decision, img.id, _queue_ids(db, img.id))
+    background.add_task(runner.submit, _after_decision, img.id, _queue_ids(db, img.id))
     return services.image_out(img, user, full=True)
 
 
@@ -485,7 +486,7 @@ def spot_check(image_id: int, body: SpotIn, request: Request, background: Backgr
     db.commit()
     db.refresh(img)
     if not body.correct:
-        background.add_task(_refresh_one, img.id)
+        background.add_task(runner.submit, _refresh_one, img.id)
     return services.image_out(img, user, full=True)
 
 
