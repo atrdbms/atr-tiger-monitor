@@ -90,6 +90,17 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Two-step sign-in (authenticator app). Secrets are stored wrapped, see twofactor.py.
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    totp_secret: Mapped[str | None] = mapped_column(String(64))
+    totp_pending: Mapped[str | None] = mapped_column(String(64))  # during setup, before the first code is confirmed
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger)  # last code used (each code works once)
+    backup_codes: Mapped[list | None] = mapped_column(JSON)  # SHA-256 of unused backup codes
+    # Too many wrong passwords/codes -> short lock.
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Bumped to sign the user out everywhere (password change, 2-step reset).
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class Tiger(SoftDelete, Base):

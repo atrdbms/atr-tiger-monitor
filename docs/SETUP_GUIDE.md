@@ -116,6 +116,18 @@ In the system, open **Users** and add each person with the right role:
 
 Disable accounts of people who leave (untick **Active**). Accounts are never deleted, so the history stays complete.
 
+### Admin lost their phone (2-step sign-in)
+
+If no other admin can press **Reset** on the Users page, run this on the server (change `admin` to the username):
+
+```
+cd /opt/atr-tiger-monitor
+sudo docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec app python -m app.cli reset-2fa admin
+```
+
+That person then signs in with their password and sets up 2-step sign-in again.
+Note: if `ATR_SECRET_KEY` in `deploy/.env` is ever changed, everyone's 2-step sign-in stops working and must be reset this way.
+
 ## Backups
 The backup script saves the database and all original photos every night, **locked with an encryption key**,
 so a lost backup drive does not expose tiger locations.

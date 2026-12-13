@@ -21,6 +21,11 @@ async function api(path, opts = {}) {
   if (r.status === 401 && !path.startsWith("/api/auth/login")) { ME.user = null; location.hash = "#/login"; throw new Error("Please sign in"); }
   const ct = r.headers.get("content-type") || "";
   const body = ct.includes("json") ? await r.json() : await r.text();
+  if (r.status === 403 && body && body.detail === "2FA_SETUP_REQUIRED") {
+    if (ME.user) ME.user.must_setup_2fa = true;
+    if (location.hash !== "#/account") location.hash = "#/account";
+    throw new Error("Please set up 2-step sign-in first");
+  }
   if (!r.ok) throw new Error(typeof body === "object" ? (Array.isArray(body.detail) ? body.detail.map(d => d.msg).join("; ") : body.detail) : body);
   return body;
 }
@@ -45,7 +50,7 @@ async function nav() {
   if (!ME.user) return;
   $("#who").textContent = `${ME.user.full_name} (${ME.user.role})`;
   let counts = {}, spot = 0;
-  try { const st = await api("/api/stats"); counts = st.images; spot = st.auto_accepted_unchecked || 0; } catch { }
+  if (!ME.user.must_setup_2fa) try { const st = await api("/api/stats"); counts = st.images; spot = st.auto_accepted_unchecked || 0; } catch { }
   const links = [["#/", "Dashboard"]];
   if (can("upload")) links.push(["#/upload", "Upload"]);
   if (can("set_crop")) links.push(["#/queue/crop", "Crop", counts.needs_crop]);
@@ -56,16 +61,19 @@ async function nav() {
   if (can("view_audit")) links.push(["#/audit", "Audit log"]);
   if (can("manage_users")) links.push(["#/users", "Users"]);
   if (can("configure_auto_accept")) links.push(["#/settings", "Settings"]);
+  if (ME.user.must_setup_2fa) links.length = 0;
+  links.push(["#/account", "My account"]);
   const h = location.hash || "#/";
   $("#nav").innerHTML = links.map(([href, t, n]) => `<a href="${href}" class="${h === href ? "on" : ""}">${t}${n ? `<span class="n">${n}</span>` : ""}</a>`).join("");
 }
 async function route() {
   const h = location.hash || "#/";
   if (!ME.user && h !== "#/login") { location.hash = "#/login"; return; }
+  if (ME.user && ME.user.must_setup_2fa && h !== "#/account") { location.hash = "#/account"; return; }
   await nav();
   const m = $("#main");
   const parts = h.slice(2).split("/");
-  const views = { "": dashboard, login, upload, queue, crop: cropView, review: reviewView, tigers, tiger: tigerView, images, audit: auditView, users: usersView, settings: settingsView };
+  const views = { "": dashboard, login, upload, queue, crop: cropView, review: reviewView, tigers, tiger: tigerView, images, audit: auditView, users: usersView, settings: settingsView, account: accountView };
   const v = views[parts[0]] || dashboard;
   m.innerHTML = `<p class="muted">Loading…</p>`;
   try { await v(m, ...parts.slice(1)); } catch (e) { m.innerHTML = `<div class="notice bad">${esc(e.message)}</div>`; }
@@ -77,15 +85,116 @@ async function login(m) {
   m.innerHTML = `<div class="card login"><div class="loginlogos"><img src="/static/img/atr.png" alt="Amrabad Tiger Reserve"><img src="/static/img/telangana.png" alt="Government of Telangana"><img src="/static/img/ntca.png" alt="National Tiger Conservation Authority"></div>
   <h1>Amrabad Tiger Reserve - Telangana</h1><h2 class="sub">Tiger Stripes Database Management</h2>
   <p class="muted small">Restricted ATR system. Authorised staff only. All actions are logged.</p>
-  <form id="f"><label>Username</label><input name="username" autocomplete="username" required>
-  <label>Password</label><input name="password" type="password" autocomplete="current-password" required>
-  <p><button class="primary" style="width:100%">Sign in</button></p></form></div>`;
+  <form id="f"><label for="lu">Username</label><input id="lu" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+  <label for="lp">Password</label><input id="lp" name="password" type="password" autocomplete="current-password" required>
+  <p><button class="primary big">Sign in</button></p></form>
+  <form id="f2" hidden><div class="notice">Open your authenticator app (for example Google Authenticator) and type the 6-digit code shown for <b>ATR Tiger Stripes</b>.</div>
+  <label for="lc">6-digit code</label><input id="lc" name="code" class="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="7" required>
+  <p><button class="primary big">Continue</button></p>
+  <details class="small"><summary>Phone lost or not with you?</summary><p>Type one of your <b>backup codes</b> instead (like <span class="mono">abcd-2345</span>). Each backup code works once.
+  If you have none, ask an admin to reset your 2-step sign-in.</p>
+  <label for="lb">Backup code</label><input id="lb" name="backup" autocapitalize="none" autocomplete="off" maxlength="12"></details>
+  <p class="small"><button type="button" class="link" id="back">Back</button></p></form></div>`;
+  let ticket = null;
+  $("#lu").focus();
   $("#f").addEventListener("submit", guard(async e => {
     e.preventDefault();
     const fd = new FormData(e.target);
     const r = await api("/api/auth/login", { method: "POST", json: { username: fd.get("username"), password: fd.get("password") } });
-    ME.user = r.user; location.hash = "#/";
+    if (r.need_code) { ticket = r.ticket; $("#f").hidden = true; $("#f2").hidden = false; $("#lc").focus(); return; }
+    signedIn(r);
   }));
+  const lc = $("#lc"), lb = $("#lb");
+  lb.addEventListener("input", () => { lc.required = !lb.value.trim(); });
+  // Most phones paste or auto-fill the code: send it as soon as 6 digits are there.
+  lc.addEventListener("input", () => { if (lc.value.replace(/\D/g, "").length === 6) $("#f2").requestSubmit(); });
+  $("#f2").addEventListener("submit", guard(async e => {
+    e.preventDefault();
+    const code = lb.value.trim() || lc.value;
+    try {
+      const r = await api("/api/auth/login/code", { method: "POST", json: { ticket, code } });
+      if (r.backup_codes_left !== undefined) toast(`Backup code used. ${r.backup_codes_left} left. Make new ones under My account.`);
+      signedIn(r);
+    } catch (err) { lc.value = ""; lb.value = ""; lc.focus(); throw err; }
+  }));
+  $("#back").addEventListener("click", () => { ticket = null; $("#f2").hidden = true; $("#f").hidden = false; $("#lp").value = ""; $("#lp").focus(); });
+}
+function signedIn(r) { ME.user = r.user; location.hash = r.user.must_setup_2fa ? "#/account" : "#/"; }
+
+/* ------------------------------------------------------------------ my account / 2-step sign-in */
+async function accountView(m) {
+  const st = await api("/api/auth/2fa");
+  const must = ME.user.must_setup_2fa;
+  m.innerHTML = `<h1>My account</h1>
+  <div class="card narrow"><p><b>${esc(ME.user.full_name)}</b> <span class="muted">(${esc(ME.user.username)}, ${esc(ME.user.role)})</span></p></div>
+  <div class="card narrow" id="tfa"><h2>2-step sign-in ${pill(st.enabled ? "ON" : "OFF", st.enabled ? "good" : "poor")}</h2>
+  ${must ? `<div class="notice warn"><b>Your admin has made 2-step sign-in compulsory.</b> Set it up now to continue. It takes about 2 minutes.</div>` : ""}
+  ${st.enabled ? `<p>When you sign in, you type your password <b>and</b> a 6-digit code from the authenticator app on your phone. A stolen password alone is not enough.</p>
+   <p>Backup codes left: <b>${st.backup_codes_left}</b>${st.backup_codes_left <= 3 ? ` ${pill("make new ones", "poor")}` : ""}</p>
+   <div class="row"><input type="password" id="tpw" placeholder="Your password" autocomplete="current-password" style="max-width:260px">
+   <button id="newbk">Make new backup codes</button>${st.required ? "" : `<button id="tfoff" class="bad">Switch off</button>`}</div>
+   <p class="small muted">New phone? Ask an admin to reset your 2-step sign-in, then set it up again here.</p><div id="bk"></div>`
+  : `<p>Protects your account even if someone learns your password. You need a phone with a free authenticator app:
+   <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> (Play Store / App Store). No SMS and no internet needed for the codes.</p>
+   <p><button class="primary big" id="tfstart">Start setup</button></p><div id="tfsetup"></div>`}
+  </div>
+  <form class="card narrow" id="pwf"><h2>Change password</h2>
+   <label>Current password</label><input type="password" name="old_password" autocomplete="current-password" required>
+   <label>New password (at least 10 characters)</label><input type="password" name="new_password" autocomplete="new-password" minlength="10" required>
+   <p><button class="primary">Change password</button></p><p class="small muted">This signs you out on your other devices.</p></form>`;
+  $("#pwf").addEventListener("submit", guard(async e => {
+    e.preventDefault(); await api("/api/auth/password", { method: "POST", json: Object.fromEntries(new FormData(e.target)) });
+    toast("Password changed"); e.target.reset();
+  }));
+  if (st.enabled) {
+    $("#newbk").addEventListener("click", guard(async () => {
+      const r = await api("/api/auth/2fa/backup-codes", { method: "POST", json: { password: $("#tpw").value } });
+      $("#tpw").value = ""; $("#bk").innerHTML = backupCodesHtml(r.backup_codes, "Your old backup codes no longer work."); wireBackup(r.backup_codes);
+    }));
+    const off = $("#tfoff");
+    if (off) off.addEventListener("click", guard(async () => {
+      if (!off.dataset.armed) { off.dataset.armed = 1; off.textContent = "Press again to switch off"; return; }
+      await api("/api/auth/2fa/disable", { method: "POST", json: { password: $("#tpw").value } });
+      ME.user.two_factor = false; toast("2-step sign-in is OFF"); route();
+    }));
+    return;
+  }
+  $("#tfstart").addEventListener("click", guard(async () => {
+    const s = await api("/api/auth/2fa/setup", { method: "POST" });
+    $("#tfstart").hidden = true;
+    $("#tfsetup").innerHTML = `<ol class="steps">
+     <li>Install <b>Google Authenticator</b> or <b>Microsoft Authenticator</b> on your phone, open it and press <b>+</b>.</li>
+     <li><b>On a computer:</b> choose "Scan a QR code" and point the phone at this picture:
+      <div class="qr"><img src="${s.qr}" alt="QR code for the authenticator app"></div>
+      <b>On this phone:</b> <a class="btn" href="${esc(s.uri)}">Open authenticator app</a>
+      <details class="small"><summary>QR or button not working? Type the key instead</summary>
+      <p>Choose "Enter a setup key". Account: <b>${esc(s.issuer)}</b>. Key:</p><p class="mono key">${esc(s.key)}</p><p>Type: time-based.</p></details></li>
+     <li>The app now shows a 6-digit code for <b>${esc(s.issuer)}</b>. Type it here:
+      <div class="row"><input id="tfcode" class="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" style="max-width:180px">
+      <button class="primary" id="tfon">Switch on</button></div></li></ol>`;
+    $("#tfcode").focus();
+    $("#tfon").addEventListener("click", guard(async () => {
+      const r = await api("/api/auth/2fa/enable", { method: "POST", json: { code: $("#tfcode").value } });
+      ME.user.must_setup_2fa = false; ME.user.two_factor = true;
+      $("#tfa").innerHTML = `<h2>2-step sign-in ${pill("ON", "good")}</h2><div class="notice ok">Done. From now on, sign in with your password and the code from your phone.</div>
+        ${backupCodesHtml(r.backup_codes, "")}<p><a class="btn primary" href="#/">Continue</a></p>`;
+      wireBackup(r.backup_codes); nav();
+    }));
+  }));
+}
+function backupCodesHtml(codes, note) {
+  return `<div class="notice warn"><b>Save these backup codes now.</b> They are shown only once. If your phone is lost, each code lets you sign in one time.
+   Write them on paper or keep them in a safe place (not on the same phone). ${esc(note)}</div>
+   <div class="bkcodes mono">${codes.map(c => `<span>${esc(c)}</span>`).join("")}</div>
+   <p class="row"><button id="bkcopy">Copy</button><button id="bkdl">Download as text file</button></p>`;
+}
+function wireBackup(codes) {
+  const text = `ATR Tiger Stripes - backup codes for ${ME.user.username}\nEach code works once.\n\n${codes.join("\n")}\n`;
+  $("#bkcopy").addEventListener("click", guard(async () => { await navigator.clipboard.writeText(text); toast("Copied"); }));
+  $("#bkdl").addEventListener("click", () => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    a.download = `atr-backup-codes-${ME.user.username}.txt`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
 }
 
 /* ------------------------------------------------------------------ dashboard */
@@ -570,10 +679,14 @@ async function auditView(m) {
 
 async function usersView(m) {
   const list = await api("/api/users");
-  m.innerHTML = `<h1>Users</h1><div class="card"><table><tr><th>Username</th><th>Name</th><th>Designation</th><th>Role</th><th>Active</th><th></th></tr>
+  m.innerHTML = `<h1>Users</h1><div class="card"><table><tr><th>Username</th><th>Name</th><th>Designation</th><th>Role</th><th>Active</th><th>2-step</th><th></th></tr>
    ${list.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${esc(u.designation || "")}</td>
    <td><select data-role="${u.id}">${["admin", "operator", "biologist", "viewer"].map(r => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
-   <td><input type="checkbox" data-act="${u.id}" ${u.is_active ? "checked" : ""} style="width:auto"></td><td><button data-pw="${u.id}">Reset password</button></td></tr>`).join("")}</table></div>
+   <td><input type="checkbox" data-act="${u.id}" ${u.is_active ? "checked" : ""} style="width:auto"></td>
+   <td>${u.two_factor ? `${pill("on", "good")} <button data-tf="${u.id}" class="small">Reset</button>` : pill("off")}${u.locked ? " " + pill("locked", "poor") : ""}</td>
+   <td><button data-pw="${u.id}">Reset password</button></td></tr>`).join("")}</table></div>
+   <p class="small muted">2-step <b>Reset</b>: use when someone loses or changes their phone. They sign in with their password and set it up again.
+   A user who is <b>locked</b> (too many wrong tries) is unlocked after 15 minutes, or at once when you reset their password.</p>
    <form id="nu" class="card grid g3"><h3 style="grid-column:1/-1">Add user</h3>
    <div><label>Username</label><input name="username" required></div><div><label>Full name</label><input name="full_name" required></div>
    <div><label>Designation</label><input name="designation"></div>
@@ -589,13 +702,17 @@ async function usersView(m) {
     const inp = b.nextElementSibling, set = inp.nextElementSibling;
     set.addEventListener("click", guard(async () => { await api(`/api/users/${b.dataset.pw}`, { method: "PATCH", json: { password: inp.value } }); toast("Password reset"); route(); }));
   })));
+  $$("[data-tf]").forEach(b => b.addEventListener("click", guard(async () => {
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = "Press again to reset"; b.classList.add("bad"); return; }
+    await api(`/api/users/${b.dataset.tf}/reset-2fa`, { method: "POST" }); toast("2-step sign-in reset"); route();
+  })));
   $("#nu").addEventListener("submit", guard(async e => { e.preventDefault(); await api("/api/users", { method: "POST", json: Object.fromEntries(new FormData(e.target)) }); toast("User created"); route(); }));
 }
 
 /* ------------------------------------------------------------------ settings */
 async function settingsView(m) {
-  const c = await api("/api/settings/auto-accept");
-  m.innerHTML = `<h1>Settings</h1>
+  const [c, sec] = await Promise.all([api("/api/settings/auto-accept"), can("manage_users") ? api("/api/settings/security") : null]);
+  m.innerHTML = `<h1>Settings</h1>${sec ? securityCard(sec) : ""}
   <div class="card"><h2>Auto-accept very strong matches ${pill(c.enabled ? "ON" : "OFF", c.enabled ? "auto" : "")}</h2>
   <div class="notice bad"><b>Leave this OFF until it has been tested on ATR's own photos.</b> Switch it on only after
   <span class="mono">scripts/evaluate.py</span> has been run on original camera-trap photos verified by biologists (not WhatsApp copies),
@@ -618,6 +735,10 @@ async function settingsView(m) {
   <p class="small muted">So far: ${c.counts.auto_accepted} auto-accepted, ${c.counts.undone} undone by a biologist, ${c.counts.waiting_spot_check} waiting for a spot-check. Switching off does not undo earlier automatic matches; they stay listed for spot-check.</p></div>`;
   m.insertAdjacentHTML("beforeend", await boundariesCard());
   wireBoundaries();
+  if (sec) $("#secsave").addEventListener("click", guard(async () => {
+    const v = $("input[name=req2fa]:checked").value;
+    await api("/api/settings/security", { method: "PUT", json: { require_2fa: v } }); toast("Saved"); route();
+  }));
   const f = $("#aa");
   const body = extra => ({ min_inliers: +f.elements.min_inliers.value, min_ratio: +f.elements.min_ratio.value,
     allow_night_ir: f.elements.allow_night_ir.checked, allow_fair_quality: f.elements.allow_fair_quality.checked, reason: f.elements.reason.value, ...extra });
@@ -625,6 +746,17 @@ async function settingsView(m) {
   const on = $("#aaon"), off = $("#aaoff");
   if (on) on.addEventListener("click", guard(async () => { await api("/api/settings/auto-accept", { method: "PUT", json: body({ enabled: true }) }); toast("Auto-accept is ON"); route(); }));
   if (off) off.addEventListener("click", guard(async () => { await api("/api/settings/auto-accept", { method: "PUT", json: body({ enabled: false }) }); toast("Auto-accept is OFF"); route(); }));
+}
+
+function securityCard(s) {
+  const opt = (v, t) => `<label class="radio"><input type="radio" name="req2fa" value="${v}" ${s.require_2fa === v ? "checked" : ""}> ${t}</label>`;
+  return `<div class="card"><h2>2-step sign-in (authenticator app)</h2>
+  <p class="small">With 2-step sign-in, a person needs their password <b>and</b> a 6-digit code from a free app on their phone. Strongly advised before the
+  system is opened to the internet. Each person sets it up under <a href="#/account">My account</a>.</p>
+  <p class="small">Now: <b>${s.counts.with_2fa}</b> of ${s.counts.active_users} active users have it on (admins: ${s.counts.admins_with_2fa} of ${s.counts.admins}).</p>
+  ${opt("none", "Optional: each person decides")}${opt("admins", "Compulsory for admins")}${opt("all", "Compulsory for everyone")}
+  <p class="small muted">When compulsory, a person without it can only set it up after signing in, nothing else. Switch it on for your own account first.</p>
+  <p><button class="primary" id="secsave">Save</button></p></div>`;
 }
 
 async function boundariesCard() {
