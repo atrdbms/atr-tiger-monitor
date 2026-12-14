@@ -25,6 +25,10 @@ class FakeAppsScript:
                 e.gone = True
                 raise e
             return {"ok": True, "data": base64.b64encode(self.photos[q]).decode(), "name": f"{q}.jpg"}
+        if action == "idExport":
+            q = max(self.queue, default=900) + 1
+            self.queue[q] = {"status": body["status"], "exported": body}
+            return {"ok": True, "queueNo": q, "slNo": str(5000 + q)}
         if action == "idUpdate":
             self.queue[body["queueNo"]]["status"] = body["status"]
             self.updates.append(body)
@@ -73,7 +77,7 @@ def test_website_photo_is_fetched_reported_and_confirmed(login, fake):
 
     # nothing changed -> nothing sent again, and the photo is not fetched twice
     n = len(fake.updates)
-    assert sheet_sync.run_once() == {"fetched": 0, "updates_sent": 0}
+    assert sheet_sync.run_once() == {"fetched": 0, "updates_sent": 0, "new_sheet_rows": 0}
     assert len(fake.updates) == n
 
     # biologists identify it as a new tiger -> final result with the tiger's local name
@@ -101,3 +105,25 @@ def test_website_photo_already_in_id_system_reports_existing_result(login, fake)
     sheet_sync.run_once()
     u = next(u for u in fake.updates if u["queueNo"] == 3)
     assert u["status"] == "New tiger" and u["tigerId"] == "ATR M 99"
+
+
+def test_photo_identified_here_is_added_to_the_sheet_once(login, fake):
+    from app import sheet_sync
+
+    sheet_sync.run_once()  # link switched on: only photos decided from now on are exported
+    op, bio1, bio2 = login("op"), login("bio1"), login("bio2")
+    data, box = _jpeg(733, 1)
+    r = op.post("/api/images", data={"camera_id": "CAM-77", "range_name": "Amrabad", "beat": "Beat 2", "lat": "16.25",
+                                     "lon": "78.80", "captured_at": "2026-12-01T05:30", "viewpoint": "right"},
+                files=[("files", ("cam77.jpg", data, "image/jpeg"))])
+    img_id = r.json()["results"][0]["image_id"]
+    op.put(f"/api/images/{img_id}/crop", json={"box": box})
+    assert sheet_sync.run_once()["new_sheet_rows"] == 0  # not decided yet
+    bio1.post(f"/api/images/{img_id}/review", json={"decision": "new_tiger", "new_tiger": {"name": "ATR F 7"}})
+    bio2.post(f"/api/images/{img_id}/second-review", json={"agree": True})
+    assert sheet_sync.run_once()["new_sheet_rows"] == 1
+    ex = next(v["exported"] for v in fake.queue.values() if "exported" in v)
+    assert ex["imageNo"] == img_id and ex["tigerId"] == "ATR F 7" and ex["status"] == "New tiger"
+    assert ex["date"] == "01/12/2026" and ex["lat"] == "16.25000" and ex["lon"] == "78.80000"
+    assert ex["beat"] == "Beat 2" and ex["camera"] == "CAM-77" and len(ex["photo"]) > 1000
+    assert sheet_sync.run_once()["new_sheet_rows"] == 0  # never twice
