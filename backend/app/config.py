@@ -64,6 +64,14 @@ class Settings:
     # Perceptual-hash distance (0-64) below which two photos are flagged as near-duplicates
     near_dup_hamming: int = field(default_factory=lambda: int(os.environ.get("ATR_NEAR_DUP_HAMMING", "6")))
 
+    # Link with the Tiger Monitoring website (Google Apps Script web app). Empty = off.
+    # Photos staff upload there (and tick "send for identification") are fetched every few
+    # minutes, and each result is written back to the sheet's ID_Queue tab.
+    sheet_sync_url: str = field(default_factory=lambda: os.environ.get("ATR_SHEET_SYNC_URL", "").strip())
+    sheet_sync_key: str = field(default_factory=lambda: os.environ.get("ATR_SHEET_SYNC_KEY", "").strip())
+    sheet_sync_minutes: float = field(default_factory=lambda: float(os.environ.get("ATR_SHEET_SYNC_MINUTES", "5")))
+    sheet_sync_camera: str = field(default_factory=lambda: os.environ.get("ATR_SHEET_SYNC_CAMERA", "TMS-website"))
+
     @property
     def originals_dir(self) -> Path:
         return self.data_dir / "originals"

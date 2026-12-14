@@ -63,6 +63,70 @@ def _point(lat, lon):
     return f"SRID=4326;POINT({lon} {lat})"
 
 
+def ingest_bytes(db: Session, user: User, data: bytes, name: str, known_hashes: list, ip: str | None, *,
+                 camera_id: str, grid_id: str | None = None, captured_at: datetime | None = None,
+                 range_name: str | None = None, beat: str | None = None, compartment: str | None = None,
+                 location_name: str | None = None, location: str | None = None,
+                 viewpoint: Viewpoint = Viewpoint.unknown, session_label: str | None = None,
+                 notes: str | None = None) -> dict:
+    """Store one uploaded photo (checksum, duplicate checks, metadata). Used by the upload page
+    and by the Tiger Monitoring sheet sync. The caller commits and starts processing."""
+    if len(data) > MAX_BYTES:
+        return {"filename": name, "result": "error", "message": "File larger than 60 MB"}
+    sha = storage.sha256_bytes(data)
+    dup = db.execute(select(Image).where(Image.sha256 == sha)).scalar()
+    if dup:
+        audit.log(db, user, "image.duplicate_blocked", "image", dup.id, {"filename": name, "sha256": sha}, ip)
+        return {
+            "filename": name, "result": "duplicate", "sha256": sha, "image_id": dup.id,
+            "message": f"Exact copy of image #{dup.id} ({dup.original_filename}), uploaded "
+                       f"{dup.uploaded_at:%d %b %Y}. Status: {dup.status.value}"
+                       + (f", tiger {dup.tiger.code}" if dup.tiger else "") + ". Not added again.",
+        }
+    try:
+        bgr = storage.decode(data)
+    except Exception:
+        return {"filename": name, "result": "error", "message": "Not a readable image"}
+    exif = storage.read_exif(data)
+    ph = storage.dhash64(bgr)
+    near = None
+    for iid, h in known_hashes:
+        if storage.hamming(ph, h) <= settings.near_dup_hamming:
+            near = iid
+            break
+    rel = storage.store_original(data, sha, name)
+    cap, src = captured_at, "form"
+    if exif.get("captured_at"):
+        cap, src = exif["captured_at"].replace(tzinfo=ZoneInfo(settings.timezone)), "exif"
+    pt = location or (_point(exif["lat"], exif["lon"]) if "lat" in exif else None)
+    img = Image(
+        sha256=sha, phash=ph, near_duplicate_of_id=near, original_filename=name[:300], original_path=rel,
+        file_size=len(data), width=bgr.shape[1], height=bgr.shape[0], camera_id=camera_id.strip(),
+        grid_id=(grid_id or "").strip() or None, captured_at=cap, captured_at_source=src,
+        range_name=(range_name or "").strip() or None, beat=(beat or "").strip() or None,
+        compartment=(compartment or "").strip() or None, area_source="form",
+        location_name=(location_name or "").strip() or None, location=pt, viewpoint=viewpoint,
+        session_label=(session_label or "").strip() or None, notes=notes, status=ImageStatus.processing,
+        uploaded_by_id=user.id,
+    )
+    db.add(img)
+    db.flush()
+    area_warnings = areas.apply_to_image(db, img)  # Range / Beat / Compartment from loaded boundaries
+    known_hashes.append((img.id, ph))
+    audit.log(db, user, "image.upload", "image", img.id,
+              {"filename": name, "sha256": sha, "camera_id": img.camera_id, "near_duplicate_of": near}, ip)
+    r = {"filename": name, "result": "created", "image_id": img.id, "sha256": sha,
+         "range_name": img.range_name, "beat": img.beat, "compartment": img.compartment, "area_source": img.area_source}
+    warns = []
+    if near:
+        warns.append(f"Looks almost identical to image #{near} (resized or re-saved copy, or a burst frame). Check before reviewing.")
+    warns += area_warnings
+    if warns:
+        r["warning"] = " ".join(warns)
+    return r
+
+
+
 @router.post("/images")
 async def upload(
     request: Request,
@@ -93,62 +157,11 @@ async def upload(
     for uf in files:
         data = await uf.read()
         name = uf.filename or "upload.jpg"
-        if len(data) > MAX_BYTES:
-            results.append({"filename": name, "result": "error", "message": "File larger than 60 MB"})
-            continue
-        sha = storage.sha256_bytes(data)
-        dup = db.execute(select(Image).where(Image.sha256 == sha)).scalar()
-        if dup:
-            audit.log(db, user, "image.duplicate_blocked", "image", dup.id, {"filename": name, "sha256": sha}, ip)
-            results.append({
-                "filename": name, "result": "duplicate", "sha256": sha, "image_id": dup.id,
-                "message": f"Exact copy of image #{dup.id} ({dup.original_filename}), uploaded "
-                           f"{dup.uploaded_at:%d %b %Y}. Status: {dup.status.value}"
-                           + (f", tiger {dup.tiger.code}" if dup.tiger else "") + ". Not added again.",
-            })
-            continue
-        try:
-            bgr = storage.decode(data)
-        except Exception:
-            results.append({"filename": name, "result": "error", "message": "Not a readable image"})
-            continue
-        exif = storage.read_exif(data)
-        ph = storage.dhash64(bgr)
-        near = None
-        for iid, h in known_hashes:
-            if storage.hamming(ph, h) <= settings.near_dup_hamming:
-                near = iid
-                break
-        rel = storage.store_original(data, sha, name)
-        cap, src = form_time, "form"
-        if exif.get("captured_at"):
-            cap, src = exif["captured_at"].replace(tzinfo=ZoneInfo(settings.timezone)), "exif"
-        pt = form_point or (_point(exif["lat"], exif["lon"]) if "lat" in exif else None)
-        img = Image(
-            sha256=sha, phash=ph, near_duplicate_of_id=near, original_filename=name[:300], original_path=rel,
-            file_size=len(data), width=bgr.shape[1], height=bgr.shape[0], camera_id=camera_id.strip(),
-            grid_id=(grid_id or "").strip() or None, captured_at=cap, captured_at_source=src,
-            range_name=(range_name or "").strip() or None, beat=(beat or "").strip() or None,
-            compartment=(compartment or "").strip() or None, area_source="form",
-            location_name=(location_name or "").strip() or None, location=pt, viewpoint=viewpoint,
-            session_label=(session_label or "").strip() or None, notes=notes, status=ImageStatus.processing,
-            uploaded_by_id=user.id,
-        )
-        db.add(img)
-        db.flush()
-        area_warnings = areas.apply_to_image(db, img)  # Range / Beat / Compartment from loaded boundaries
-        known_hashes.append((img.id, ph))
-        audit.log(db, user, "image.upload", "image", img.id,
-                  {"filename": name, "sha256": sha, "camera_id": img.camera_id, "near_duplicate_of": near}, ip)
-        new_ids.append(img.id)
-        r = {"filename": name, "result": "created", "image_id": img.id, "sha256": sha,
-             "range_name": img.range_name, "beat": img.beat, "compartment": img.compartment, "area_source": img.area_source}
-        warns = []
-        if near:
-            warns.append(f"Looks almost identical to image #{near} (resized or re-saved copy, or a burst frame). Check before reviewing.")
-        warns += area_warnings
-        if warns:
-            r["warning"] = " ".join(warns)
+        r = ingest_bytes(db, user, data, name, known_hashes, ip, camera_id=camera_id, grid_id=grid_id, captured_at=form_time,
+                         range_name=range_name, beat=beat, compartment=compartment, location_name=location_name,
+                         location=form_point, viewpoint=viewpoint, session_label=session_label, notes=notes)
+        if r["result"] == "created":
+            new_ids.append(r["image_id"])
         results.append(r)
     db.commit()
     if new_ids:

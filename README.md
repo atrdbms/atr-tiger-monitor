@@ -88,6 +88,7 @@ cd backend && python -m pytest -q
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md): day-to-day workflow for each role
 - [docs/MATCHING_AND_VALIDATION.md](docs/MATCHING_AND_VALIDATION.md): how matching works, its limits, how to test it, and how to train an ATR model
 - [docs/DATA_PROTECTION.md](docs/DATA_PROTECTION.md): how each precaution in the specification is implemented
+- [docs/WEBSITE_LINK.md](docs/WEBSITE_LINK.md): photos uploaded on the Tiger Monitoring website are fetched, identified and the result written back
 
 ## Layout
 ```

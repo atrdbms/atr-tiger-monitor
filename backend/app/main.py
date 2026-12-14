@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
+from . import sheet_sync
 from .routers import areas, auth, images, tigers
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -23,6 +24,11 @@ app.include_router(auth.router)
 app.include_router(images.router)
 app.include_router(tigers.router)
 app.include_router(areas.router)
+
+
+@app.on_event("startup")
+def _start_sheet_sync():
+    sheet_sync.start()  # does nothing unless ATR_SHEET_SYNC_URL and ATR_SHEET_SYNC_KEY are set
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 
@@ -54,7 +60,8 @@ def _rss_mb() -> float | None:
 def health():
     from .pipeline import features
     return {"ok": True, "matcher": settings.matcher, "detector": settings.detector,
-            "worker_memory_mb": _rss_mb(), "feature_cache": features.cache_info()}
+            "worker_memory_mb": _rss_mb(), "feature_cache": features.cache_info(),
+            "website_sync": {k: v for k, v in sheet_sync.state.items()}}
 
 
 @app.exception_handler(ValueError)
