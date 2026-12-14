@@ -91,7 +91,18 @@ def main(argv: list[str]) -> int:
             if not (cfg.sheet_sync_url and cfg.sheet_sync_key):
                 print("Set ATR_SHEET_SYNC_URL and ATR_SHEET_SYNC_KEY first (deploy/.env).")
                 return 1
-            print(sheet_sync.run_once())
+            import urllib.error
+
+            try:
+                print(sheet_sync.run_once())
+            except urllib.error.HTTPError as e:
+                print(f"Google answered HTTP {e.code}. "
+                      + ("The website link (ATR_SHEET_SYNC_URL) is wrong: run  sudo sh deploy/set-website-link.sh"
+                         if e.code == 404 else "Check ATR_SHEET_SYNC_URL in deploy/.env."))
+                return 1
+            except sheet_sync.SyncError as e:
+                print(f"The website refused: {e}" + ("  (check ATR_SHEET_SYNC_KEY in deploy/.env)" if "sync key" in str(e) else ""))
+                return 1
         elif cmd == "verify-audit":
             print(audit.verify_chain(db))
         else:
