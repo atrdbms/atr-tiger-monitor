@@ -10,7 +10,7 @@ sed -i '/^ATR_SHEET_SYNC_URL=/d' deploy/.env
 echo "ATR_SHEET_SYNC_URL=$URL" >> deploy/.env
 echo "Website link set."
 grep -q '^ATR_SHEET_SYNC_KEY=.' deploy/.env || echo "WARNING: ATR_SHEET_SYNC_KEY is missing in deploy/.env"
-echo "Restarting..."
-docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d || exit 1
+echo "Updating and restarting (a few minutes)..."
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build || exit 1
 sleep 8
 docker compose -f deploy/docker-compose.yml exec -T app python -m app.cli sheet-sync-once
