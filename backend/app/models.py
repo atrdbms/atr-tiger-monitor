@@ -272,3 +272,18 @@ __all__ = [
     "AppSetting", "Area", "AuditLog", "Counter", "Decision", "Image", "ImageStatus", "Mark", "Review", "Role",
     "Tiger", "TigerStatus", "User", "Viewpoint", "UniqueConstraint",
 ]
+
+
+class SheetLink(Base):
+    """A photo that came from the Tiger Monitoring website (Google Sheet "ID_Queue" tab).
+    Keeps which queue entry it belongs to and the last result sent back, so each change of
+    status is reported once."""
+
+    __tablename__ = "sheet_links"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    queue_no: Mapped[int] = mapped_column(Integer, unique=True, index=True)
+    image_id: Mapped[int | None] = mapped_column(ForeignKey("images.id"))
+    sl_no: Mapped[str | None] = mapped_column(String(40))
+    last_sent: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

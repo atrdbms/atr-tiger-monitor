@@ -5,6 +5,7 @@
   python -m app.cli reset-2fa <username>      (lost phone: removes 2-step sign-in and unlocks the account)
   python -m app.cli verify-originals
   python -m app.cli verify-audit
+  python -m app.cli sheet-sync-once          (fetch photos from the Tiger Monitoring website now and send results back)
   python -m app.cli rebuild-work-files       (re-make previews and match features from originals, e.g. after a restore)
 """
 from __future__ import annotations
@@ -83,6 +84,14 @@ def main(argv: list[str]) -> int:
                 ok += 1
             print(f"Rebuilt {ok} photo(s); {missing} original(s) missing.")
             return 1 if missing else 0
+        elif cmd == "sheet-sync-once":
+            from . import sheet_sync
+            from .config import settings as cfg
+
+            if not (cfg.sheet_sync_url and cfg.sheet_sync_key):
+                print("Set ATR_SHEET_SYNC_URL and ATR_SHEET_SYNC_KEY first (deploy/.env).")
+                return 1
+            print(sheet_sync.run_once())
         elif cmd == "verify-audit":
             print(audit.verify_chain(db))
         else:
