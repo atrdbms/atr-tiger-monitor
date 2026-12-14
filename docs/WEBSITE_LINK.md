@@ -21,6 +21,13 @@ Photos from the website appear here with camera ID `TMS-website`, uploaded by th
 `sheet-sync`, and with the sheet record number (Sl_No) in their notes. Exact copies of photos already
 here are not added again; the existing photo's result is sent back.
 
+## Photos uploaded directly here
+Photos uploaded on this site (not from the website) are added to the Tiger Monitoring sheet as a new record once they are
+final: confirmed or new tiger by biologists (an auto-accepted match only after its spot-check). The record gets the date,
+Tiger_ID (tiger name/local code, else ATR-T-nnn), range, beat, compartment, GPS and the photo (saved in the Drive folder
+Tiger_photos). Only photos decided after the link was first switched on are added, so older ones are not duplicated.
+Each photo is added once; later changes (e.g. a correction) are reported like website photos.
+
 ## About "90 % match"
 The matcher does not give a percentage: its score is the number of matching stripe points. "Automatic
 identification" here means the **auto-accept rule** (Settings, admin only, off by default): at least N

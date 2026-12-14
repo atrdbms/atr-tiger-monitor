@@ -25,13 +25,13 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from . import audit
+from . import audit, storage
 from .config import settings
 from .db import SessionLocal, engine
-from .models import Image, ImageStatus, Role, SheetLink, Tiger, User, Viewpoint
+from .models import AppSetting, Image, ImageStatus, Review, Role, SheetLink, Tiger, User, Viewpoint
 
 log = logging.getLogger("atr.sheet_sync")
 
@@ -214,6 +214,63 @@ def report(db: Session) -> int:
     return sent
 
 
+EXPORT_KEY = "sheet_export_since"
+EXPORT_PER_CYCLE = 10
+FINAL = (ImageStatus.confirmed, ImageStatus.new_tiger)
+
+
+def export_since(db: Session) -> datetime:
+    """Photos decided after the link was first switched on are exported; older ones are not
+    (they may already be in the sheet)."""
+    row = db.get(AppSetting, EXPORT_KEY)
+    if row is None:
+        now = datetime.now(timezone.utc)
+        row = AppSetting(key=EXPORT_KEY, value={"since": now.isoformat()}, updated_by_id=sync_user(db).id)
+        db.add(row)
+        db.commit()
+        return now
+    return datetime.fromisoformat(row.value["since"])
+
+
+def export_decided(db: Session) -> int:
+    """Photos uploaded directly here (not from the website) that a biologist has identified get
+    a new row in the Tiger Monitoring sheet, with the photo saved to Google Drive."""
+    since = export_since(db)
+    user = sync_user(db)
+    last_review = select(func.max(Review.created_at)).where(Review.image_id == Image.id).scalar_subquery()
+    q = (select(Image).where(Image.status.in_(FINAL), Image.archived_at.is_(None), Image.uploaded_by_id != user.id,
+                             ~select(SheetLink.id).where(SheetLink.image_id == Image.id).exists(),
+                             (Image.auto_accepted.is_(False)) | (Image.auto_checked.is_(True)),
+                             last_review >= since)
+         .order_by(Image.id).limit(EXPORT_PER_CYCLE))
+    done = 0
+    for img in db.execute(q).scalars().all():
+        t = db.get(Tiger, img.tiger_id) if img.tiger_id else None
+        lat = lon = None
+        if img.location is not None:
+            lat, lon = db.execute(select(func.ST_Y(func.ST_GeomFromWKB(func.ST_AsBinary(Image.location))),
+                                         func.ST_X(func.ST_GeomFromWKB(func.ST_AsBinary(Image.location))))
+                                  .where(Image.id == img.id)).one()
+        photo = storage.work_dir(img.id) / "display.jpg"
+        if not photo.exists():
+            storage.rebuild_work_files(img)
+        from zoneinfo import ZoneInfo
+        cap = img.captured_at.astimezone(ZoneInfo(settings.timezone)) if img.captured_at else None
+        res = result_for(db, SheetLink(image_id=img.id))
+        out = call("idExport", imageNo=img.id, date=cap.strftime("%d/%m/%Y") if cap else "",
+                   lat=f"{lat:.5f}" if lat is not None else "", lon=f"{lon:.5f}" if lon is not None else "",
+                   range=img.range_name or "", beat=img.beat or "", compt=img.compartment or "",
+                   location=img.location_name or "", camera=img.camera_id or "",
+                   tigerId=tiger_label(t), tigerCode=t.code if t else "", status=res["status"], detail=res["detail"],
+                   points=res["points"], photoName=f"ID{img.id}_{img.original_filename}"[:120],
+                   photo=base64.b64encode(photo.read_bytes()).decode() if photo.exists() else "")
+        db.add(SheetLink(queue_no=int(out["queueNo"]), image_id=img.id, sl_no=str(out.get("slNo") or ""), last_sent=res))
+        audit.log(db, user, "sheet_sync.export", "image", img.id, {"queue_no": out["queueNo"], "sl_no": out.get("slNo")}, None)
+        db.commit()
+        done += 1
+    return done
+
+
 def run_once() -> dict:
     from .pipeline import runner
     from .routers.images import _process_bg
@@ -224,9 +281,15 @@ def run_once() -> dict:
         if new_ids:
             runner.submit(_process_bg, new_ids)
         sent = report(db)
+        try:
+            exported = export_decided(db)
+        except SyncError as e:  # e.g. the website's Apps Script is an older version without idExport
+            db.rollback()
+            log.warning("could not add identified photos to the sheet: %s", e)
+            exported = 0
         state["last_run"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         state["last_error"] = None
-        return {"fetched": len(new_ids), "updates_sent": sent}
+        return {"fetched": len(new_ids), "updates_sent": sent, "new_sheet_rows": exported}
     except Exception as e:
         db.rollback()
         state["last_error"] = f"{type(e).__name__}: {e}"
