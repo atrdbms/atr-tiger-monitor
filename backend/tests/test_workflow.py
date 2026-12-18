@@ -445,9 +445,9 @@ def test_grid_map_fills_grid_and_camera_ids(login, photos, tmp_path):
 
     a = up(16.0100, 79.0100)
     assert (a["result"], a["grid_id"], a["camera_id"]) == ("created", "300", "300A")
-    a2 = up(16.0300, 79.0100)  # latitude +0.0200: still camera A
+    a2 = up(16.0200, 79.0100)  # latitude +0.0100: still camera A
     assert a2["camera_id"] == "300A"
-    b = up(16.0350, 79.0100)  # latitude +0.0250: next letter
+    b = up(16.0250, 79.0100)  # latitude +0.0150: next letter
     assert b["camera_id"] == "300B"
     assert op.get("/api/areas/lookup?lat=16.0100&lon=79.0450").json()["camera_id"] == "300C"  # longitude +0.0350
     c = up(16.0100, 79.0450, camera_id="c")  # a bare letter typed -> grid + letter

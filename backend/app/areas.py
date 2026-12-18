@@ -262,7 +262,7 @@ def _letter_index(s: str) -> int:
 
 def suggest_camera(db: Session, grid: str, lat: float, lon: float, exclude_id: int | None = None) -> str:
     """Camera ID for a photo at (lat, lon) in this grid: the camera whose first photo in the same grid lies
-    at a latitude and longitude that both differ by at most settings.camera_site_deg (default 0.0200),
+    at a latitude and longitude that both differ by at most settings.camera_site_deg (default 0.0100),
     otherwise the grid number with the next free letter. The first camera in a grid is A."""
     from .config import settings  # here so tests can change the setting
 
