@@ -102,8 +102,9 @@ Import the camera-trap grid map (e.g. `Grids.kml`) the same way. The system sugg
 Then, for every photo with GPS inside a grid:
 - **Grid ID** is filled in from the map (a typed Grid ID that differs is replaced, with a warning).
 - **Camera ID left blank** becomes the grid number plus a letter. The first camera site in grid 300
-  is **300A**, the next site **300B**, then **300C**. A photo within 50 m of an earlier photo in the
-  same grid gets that camera's letter (change the distance with `ATR_CAMERA_SITE_M` in `.env`).
+  is **300A**. Photos whose latitude and longitude are both within ±0.0200 of the first photo of a camera in
+  the same grid get that camera's letter. Only a photo further away than ±0.0200 (an extra camera
+  place) gets the next letter, **300B**, then **300C**. Change the limit with `ATR_CAMERA_SITE_DEG` in `.env`.
 - Type **just a letter** (e.g. `B`) to choose the letter yourself, for example for the second camera
   of a paired station at the same GPS point. It becomes 300B.
 - A full Camera ID typed by hand is kept; if its number is a different grid the upload shows a warning.
