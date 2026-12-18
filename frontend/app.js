@@ -767,7 +767,7 @@ async function boundariesCard() {
   then gets its Range, Beat, Compartment and Grid ID filled in automatically, including photos already in the system.
   One compartment map that has Range and Beat columns is enough.</p>
   <p class="small">With a Grid map loaded, a photo uploaded with a blank Camera ID gets the grid number plus a letter: the first camera site
-  in grid 300 is 300A, the next one 300B, and so on. Photos within 50 m of an earlier camera in the same grid get that camera's letter.</p>
+  in grid 300 is 300A, the next one 300B, and so on. A is the default: a new letter starts only when the latitude or longitude differs by more than ±0.0200 from the grid's earlier cameras.</p>
   ${layers.length ? `<table><tr><th>Map</th><th>Shapes</th><th>Ranges</th><th>Beats</th><th>With compartment</th><th>Grids</th><th>Loaded</th><th></th></tr>
    ${layers.map(l => `<tr><td>${esc(l.layer)}</td><td>${l.polygons}</td><td>${l.ranges}</td><td>${l.beats}</td><td>${l.compartments}</td><td>${l.grids || 0}</td><td>${fmt(l.uploaded_at)}</td>
    <td><button data-rmlayer="${esc(l.layer)}">Remove</button></td></tr>`).join("")}</table>` : `<p class="muted">No boundary maps loaded yet.</p>`}

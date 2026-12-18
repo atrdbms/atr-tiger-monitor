@@ -261,15 +261,18 @@ def _letter_index(s: str) -> int:
 
 
 def suggest_camera(db: Session, grid: str, lat: float, lon: float, exclude_id: int | None = None) -> str:
-    """Camera ID for a photo at (lat, lon) in this grid: the camera of an earlier photo in the same grid
-    taken within settings.camera_site_m metres, otherwise the grid number with the next free letter."""
+    """Camera ID for a photo at (lat, lon) in this grid: the camera whose first photo in the same grid lies
+    at a latitude and longitude that both differ by at most settings.camera_site_deg (default 0.0200),
+    otherwise the grid number with the next free letter. The first camera in a grid is A."""
     from .config import settings  # here so tests can change the setting
 
+    # Each camera's place is the GPS point of its first photo, so a camera's area does not drift.
     rows = db.execute(text("""
-        SELECT camera_id, MIN(ST_Distance(location, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography)) AS d
+        SELECT DISTINCT ON (camera_id) camera_id,
+               GREATEST(abs(ST_Y(location::geometry) - :lat), abs(ST_X(location::geometry) - :lon)) AS d
         FROM images WHERE grid_id = :g AND upper(camera_id) LIKE upper(:g) || '%' AND id <> COALESCE(CAST(:x AS integer), 0)
           AND location IS NOT NULL
-        GROUP BY camera_id
+        ORDER BY camera_id, id
     """), {"g": grid, "lat": lat, "lon": lon, "x": exclude_id}).all()
     pat = re.compile(re.escape(grid) + r"([A-Z]+)", re.I)
     used = {}
@@ -277,7 +280,7 @@ def suggest_camera(db: Session, grid: str, lat: float, lon: float, exclude_id: i
         m = pat.fullmatch(cam or "")
         if m:
             used[cam] = (d, m.group(1).upper())
-    near = sorted((d, cam) for cam, (d, _) in used.items() if d is not None and d <= settings.camera_site_m)
+    near = sorted((d, cam) for cam, (d, _) in used.items() if d is not None and d <= settings.camera_site_deg + 1e-9)
     if near:
         return near[0][1]
     nxt = max((_letter_index(l) for _, l in used.values()), default=-1) + 1

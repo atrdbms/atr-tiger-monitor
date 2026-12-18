@@ -424,8 +424,8 @@ GRID_PM = """<Placemark><name>{g}</name><ExtendedData><SchemaData schemaUrl="#S_
 
 def test_grid_map_fills_grid_and_camera_ids(login, photos, tmp_path):
     admin, op = login("admin"), login("op")
-    data = GRID_KML.format(pms=GRID_PM.format(g="300", x0=79.00, y0=16.00, x1=79.02, y1=16.02)
-                           + GRID_PM.format(g="301.0", x0=79.02, y0=16.00, x1=79.04, y1=16.02)).encode()
+    data = GRID_KML.format(pms=GRID_PM.format(g="300", x0=79.00, y0=16.00, x1=79.06, y1=16.06)
+                           + GRID_PM.format(g="301.0", x0=79.06, y0=16.00, x1=79.12, y1=16.06)).encode()
     f = [("file", ("Grids.kml", data, "application/vnd.google-earth.kml+xml"))]
     p = admin.post("/api/areas/preview", files=f).json()
     # only the grid column is suggested: range/beat come from the compartment map
@@ -445,14 +445,14 @@ def test_grid_map_fills_grid_and_camera_ids(login, photos, tmp_path):
 
     a = up(16.0100, 79.0100)
     assert (a["result"], a["grid_id"], a["camera_id"]) == ("created", "300", "300A")
-    a2 = up(16.01003, 79.01003)  # ~5 m away: same camera site
+    a2 = up(16.0300, 79.0100)  # latitude +0.0200: still camera A
     assert a2["camera_id"] == "300A"
-    b = up(16.0150, 79.0150)  # ~770 m away: next letter
+    b = up(16.0350, 79.0100)  # latitude +0.0250: next letter
     assert b["camera_id"] == "300B"
-    assert op.get("/api/areas/lookup?lat=16.005&lon=79.005").json()["camera_id"] == "300C"
-    c = up(16.0050, 79.0050, camera_id="c")  # a bare letter typed -> grid + letter
+    assert op.get("/api/areas/lookup?lat=16.0100&lon=79.0450").json()["camera_id"] == "300C"  # longitude +0.0350
+    c = up(16.0100, 79.0450, camera_id="c")  # a bare letter typed -> grid + letter
     assert c["camera_id"] == "300C"
-    other = up(16.0100, 79.0300)  # grid "301.0" in the file is stored as 301
+    other = up(16.0100, 79.0800)  # grid "301.0" in the file is stored as 301
     assert (other["grid_id"], other["camera_id"]) == ("301", "301A")
     typed = up(16.0100, 79.0100, camera_id="301B", grid_id="G-9")  # typed IDs kept, mismatch flagged
     assert typed["camera_id"] == "301B" and typed["grid_id"] == "300"
