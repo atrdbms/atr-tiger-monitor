@@ -358,7 +358,7 @@ def test_kml_boundaries_fill_range_beat_compartment(login, photos, tmp_path):
     assert op.post("/api/areas/preview", files=f).status_code == 403
     p = admin.post("/api/areas/preview", files=f).json()
     assert p["polygons"] == 2 and p["skipped"] == 1
-    assert p["suggested"] == {"range_name": "RANGE", "beat": "BEAT", "compartment": "COMP_NEW"}
+    assert p["suggested"] == {"range_name": "RANGE", "beat": "BEAT", "compartment": "COMP_NEW", "grid_id": None}
     assert admin.post("/api/areas/preview", files=[("file", ("x.kml", b"<html>no</html>", "text/xml"))]).status_code == 422
     bomb = b'<?xml version="1.0"?><!DOCTYPE k [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]><kml>&b;</kml>'
     assert admin.post("/api/areas/preview", files=[("file", ("b.kml", bomb, "text/xml"))]).status_code == 422
@@ -370,8 +370,10 @@ def test_kml_boundaries_fill_range_beat_compartment(login, photos, tmp_path):
     a1 = bio.get(f"/api/images/{S['A1']}").json()
     assert (a1["range_name"], a1["beat"], a1["compartment"], a1["area_source"]) == ("Mannanur", "Mannanur (N)", "301", "kml")
 
-    assert op.get("/api/areas/lookup?lat=16.25&lon=78.75").json() == {"range_name": "Mannanur", "beat": "Mannanur (S)", "compartment": "302"}
-    assert op.get("/api/areas/lookup?lat=10&lon=70").json() == {"range_name": None, "beat": None, "compartment": None}
+    assert op.get("/api/areas/lookup?lat=16.25&lon=78.75").json() == {"range_name": "Mannanur", "beat": "Mannanur (S)", "compartment": "302",
+                                                                 "grid_id": None, "camera_id": None}
+    assert op.get("/api/areas/lookup?lat=10&lon=70").json() == {"range_name": None, "beat": None, "compartment": None,
+                                                           "grid_id": None, "camera_id": None}
 
     # new upload: typed beat is wrong -> boundary wins, with a warning
     p2, box = _new_photo_of_tiger_a(tmp_path, 41)
@@ -404,4 +406,58 @@ def test_kml_boundaries_fill_range_beat_compartment(login, photos, tmp_path):
     assert len(layers) == 1 and layers[0]["polygons"] == 1
     assert admin.post("/api/areas/archive", json={"layer": "Compartment layer.kml", "reason": "test"}).json()["archived"] == 1
     assert admin.get("/api/areas").json()["layers"] == []
+    assert admin.get("/api/audit/verify").json()["ok"]
+
+
+# ---------------------------------------------------------------- camera-trap grid map -> Grid ID and Camera ID
+GRID_KML = """<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+<Schema name="g" id="S_g"><SimpleField type="int" name="Grid_ID"/><SimpleField type="string" name="BEAT"/>
+<SimpleField type="string" name="RANGE_1"/></Schema>
+{pms}
+</Document></kml>"""
+GRID_PM = """<Placemark><name>{g}</name><ExtendedData><SchemaData schemaUrl="#S_g">
+<SimpleData name="Grid_ID">{g}</SimpleData><SimpleData name="BEAT">Somasila</SimpleData><SimpleData name="RANGE_1">Kollapur</SimpleData>
+</SchemaData></ExtendedData><Polygon><outerBoundaryIs><LinearRing><coordinates>{x0},{y0},0 {x1},{y0},0 {x1},{y1},0 {x0},{y1},0 {x0},{y0},0</coordinates>
+</LinearRing></outerBoundaryIs></Polygon></Placemark>"""
+
+
+def test_grid_map_fills_grid_and_camera_ids(login, photos, tmp_path):
+    admin, op = login("admin"), login("op")
+    data = GRID_KML.format(pms=GRID_PM.format(g="300", x0=79.00, y0=16.00, x1=79.02, y1=16.02)
+                           + GRID_PM.format(g="301.0", x0=79.02, y0=16.00, x1=79.04, y1=16.02)).encode()
+    f = [("file", ("Grids.kml", data, "application/vnd.google-earth.kml+xml"))]
+    p = admin.post("/api/areas/preview", files=f).json()
+    # only the grid column is suggested: range/beat come from the compartment map
+    assert p["suggested"] == {"range_name": None, "beat": None, "compartment": None, "grid_id": "Grid_ID"}
+    r = admin.post("/api/areas/import", files=f, data={"grid_field": "Grid_ID"}).json()
+    assert r["polygons"] == 2
+    assert [l["grids"] for l in admin.get("/api/areas").json()["layers"] if l["layer"] == "Grids.kml"] == [2]
+
+    lk = op.get("/api/areas/lookup?lat=16.01&lon=79.01").json()
+    assert (lk["grid_id"], lk["camera_id"]) == ("300", "300A")
+
+    seed = iter(range(61, 90))
+
+    def up(lat, lon, **kw):
+        ph, _ = _new_photo_of_tiger_a(tmp_path, next(seed))
+        return upload(op, ph, lat=str(lat), lon=str(lon), **{"camera_id": "", "grid_id": "", **kw})
+
+    a = up(16.0100, 79.0100)
+    assert (a["result"], a["grid_id"], a["camera_id"]) == ("created", "300", "300A")
+    a2 = up(16.01003, 79.01003)  # ~5 m away: same camera site
+    assert a2["camera_id"] == "300A"
+    b = up(16.0150, 79.0150)  # ~770 m away: next letter
+    assert b["camera_id"] == "300B"
+    assert op.get("/api/areas/lookup?lat=16.005&lon=79.005").json()["camera_id"] == "300C"
+    c = up(16.0050, 79.0050, camera_id="c")  # a bare letter typed -> grid + letter
+    assert c["camera_id"] == "300C"
+    other = up(16.0100, 79.0300)  # grid "301.0" in the file is stored as 301
+    assert (other["grid_id"], other["camera_id"]) == ("301", "301A")
+    typed = up(16.0100, 79.0100, camera_id="301B", grid_id="G-9")  # typed IDs kept, mismatch flagged
+    assert typed["camera_id"] == "301B" and typed["grid_id"] == "300"
+    assert "does not match grid 300" in typed["warning"] and "G-9" in typed["warning"]
+    out = up(12.0, 77.0)  # outside every grid and no Camera ID typed -> refused
+    assert out["result"] == "error" and "No Camera ID" in out["message"]
+    assert admin.post("/api/areas/archive", json={"layer": "Grids.kml", "reason": "test"}).json()["archived"] == 2
     assert admin.get("/api/audit/verify").json()["ok"]

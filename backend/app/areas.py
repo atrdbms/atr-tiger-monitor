@@ -1,10 +1,14 @@
-"""Forest boundaries (Range / Beat / Compartment) from KML or KMZ files, and point-in-polygon lookup.
+"""Forest boundaries (Range / Beat / Compartment / Grid) from KML or KMZ files, and point-in-polygon lookup.
 
 A typical forest-department compartment layer (exported from a shapefile) has one polygon per
 compartment, with attribute columns such as RANGE, BEAT and COMP_NEW. One import of that file is
 enough: each polygon stores whichever of the three names the admin maps. Separate Range or Beat
 layers can be imported too. For a photo with GPS, each name comes from the smallest boundary
 polygon that contains the point and has that name.
+
+A camera-trap grid layer (one polygon per grid cell with a Grid_ID column) works the same way:
+photos with GPS get their Grid ID from it, and a blank Camera ID becomes the grid number plus a
+letter, one letter per camera site in that grid (300A, 300B, 300C ...).
 
 Boundaries are never deleted: re-importing a layer archives the previous version.
 """
@@ -25,7 +29,8 @@ from . import audit
 from .models import Area, Image, User
 
 MAX_KML_BYTES = 200 * 1024 * 1024  # after unzipping a KMZ
-FIELDS = ("range_name", "beat", "compartment")
+FIELDS = ("range_name", "beat", "compartment", "grid_id")
+LABELS = {"range_name": "Range", "beat": "Beat", "compartment": "Compartment", "grid_id": "Grid ID"}
 NAME_KEY = "(placemark name)"
 
 
@@ -145,6 +150,7 @@ def guess_mapping(field_names: list[str]) -> dict[str, str | None]:
         "range_name": pick([r"range(_?name)?", r"rng(_?name)?", r"range.*"]),
         "beat": pick([r"beat(_?name)?", r"beat.*"]),
         "compartment": pick([r"comp(artment)?(_?(no|num|number|name|new|id))?", r"compt?(_?(no|num|new))?", r"comp.*"]),
+        "grid_id": pick([r"grid(_?(id|no|num|number|name))?", r"grid.*"]),
     }
 
 
@@ -157,6 +163,10 @@ def preview(parsed: dict) -> dict:
         nonempty = [v for v in vals if v]
         cols[k] = {"distinct": len(set(nonempty)), "filled": len(nonempty), "examples": sorted(set(nonempty))[:6]}
     mapping = guess_mapping(names)
+    if mapping["grid_id"]:
+        # A grid map usually also carries range/beat columns; the compartment map is the better source
+        # for those, so only the grid column is suggested (the admin can still pick the others).
+        mapping.update(range_name=None, beat=None, compartment=None)
     if not mapping["compartment"] and cols[NAME_KEY]["filled"]:
         mapping["compartment"] = None  # the admin can pick the placemark name explicitly
     minx = min(f["geom"].bounds[0] for f in feats)
@@ -173,12 +183,14 @@ def _value(f: dict, key: str | None) -> str | None:
         return None
     v = f["name"] if key == NAME_KEY else f["fields"].get(key)
     v = (v or "").strip()
+    if key and re.fullmatch(r"-?\d+\.0+", v):
+        v = v.split(".")[0]  # numbers exported from a shapefile as 300.0
     return v[:120] or None
 
 
 def import_layer(db: Session, user: User, parsed: dict, mapping: dict, layer: str, ip: str | None) -> dict:
     if not any(mapping.get(k) for k in FIELDS):
-        raise KmlError("Choose at least one column for Range, Beat or Compartment")
+        raise KmlError("Choose at least one column for Range, Beat, Compartment or Grid ID")
     layer = layer.strip()[:200] or "boundaries"
     old = list(db.execute(select(Area).where(Area.layer == layer, Area.archived_at.is_(None))).scalars())
     for a in old:
@@ -209,29 +221,94 @@ def archive_layer(db: Session, user: User, layer: str, reason: str, ip: str | No
 
 def layers(db: Session) -> list[dict]:
     q = select(Area.layer, func.count(), func.count(func.distinct(Area.range_name)), func.count(func.distinct(Area.beat)),
-               func.count(Area.compartment), func.max(Area.uploaded_at)
+               func.count(Area.compartment), func.count(Area.grid_id), func.max(Area.uploaded_at)
                ).where(Area.archived_at.is_(None)).group_by(Area.layer).order_by(Area.layer)
-    return [{"layer": l, "polygons": n, "ranges": r, "beats": b, "compartments": c, "uploaded_at": at.isoformat() if at else None}
-            for l, n, r, b, c, at in db.execute(q).all()]
+    return [{"layer": l, "polygons": n, "ranges": r, "beats": b, "compartments": c, "grids": g,
+             "uploaded_at": at.isoformat() if at else None}
+            for l, n, r, b, c, g, at in db.execute(q).all()]
 
 
 # ---------------------------------------------------------------- lookup
-_LOOKUP = """
-SELECT
- (SELECT range_name FROM areas WHERE archived_at IS NULL AND range_name IS NOT NULL AND ST_Covers(geom, p) ORDER BY area_m2 NULLS LAST LIMIT 1),
- (SELECT beat FROM areas WHERE archived_at IS NULL AND beat IS NOT NULL AND ST_Covers(geom, p) ORDER BY area_m2 NULLS LAST LIMIT 1),
- (SELECT compartment FROM areas WHERE archived_at IS NULL AND compartment IS NOT NULL AND ST_Covers(geom, p) ORDER BY area_m2 NULLS LAST LIMIT 1)
-FROM (SELECT {point} AS p) AS pt
-"""
+_LOOKUP = "SELECT " + ",\n ".join(
+    f"(SELECT {c} FROM areas WHERE archived_at IS NULL AND {c} IS NOT NULL AND ST_Covers(geom, p) ORDER BY area_m2 NULLS LAST LIMIT 1)"
+    for c in FIELDS) + "\nFROM (SELECT {point} AS p) AS pt"
+_POINT = "ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)"
 
 
 def lookup(db: Session, lat: float, lon: float) -> dict:
-    row = db.execute(text(_LOOKUP.format(point="ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)")), {"lat": lat, "lon": lon}).one()
-    return dict(zip(FIELDS, row))
+    row = db.execute(text(_LOOKUP.format(point=_POINT)), {"lat": lat, "lon": lon}).one()
+    out = dict(zip(FIELDS, row))
+    out["camera_id"] = suggest_camera(db, out["grid_id"], lat, lon) if out["grid_id"] else None
+    return out
+
+
+# ---------------------------------------------------------------- camera IDs from the grid
+def _letters(n: int) -> str:
+    """0 -> A, 25 -> Z, 26 -> AA ..."""
+    s = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def _letter_index(s: str) -> int:
+    n = 0
+    for ch in s:
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1
+
+
+def suggest_camera(db: Session, grid: str, lat: float, lon: float, exclude_id: int | None = None) -> str:
+    """Camera ID for a photo at (lat, lon) in this grid: the camera of an earlier photo in the same grid
+    taken within settings.camera_site_m metres, otherwise the grid number with the next free letter."""
+    from .config import settings  # here so tests can change the setting
+
+    rows = db.execute(text("""
+        SELECT camera_id, MIN(ST_Distance(location, ST_SetSRID(ST_MakePoint(:lon, :lat), 4326)::geography)) AS d
+        FROM images WHERE grid_id = :g AND upper(camera_id) LIKE upper(:g) || '%' AND id <> COALESCE(CAST(:x AS integer), 0)
+          AND location IS NOT NULL
+        GROUP BY camera_id
+    """), {"g": grid, "lat": lat, "lon": lon, "x": exclude_id}).all()
+    pat = re.compile(re.escape(grid) + r"([A-Z]+)", re.I)
+    used = {}
+    for cam, d in rows:
+        m = pat.fullmatch(cam or "")
+        if m:
+            used[cam] = (d, m.group(1).upper())
+    near = sorted((d, cam) for cam, (d, _) in used.items() if d is not None and d <= settings.camera_site_m)
+    if near:
+        return near[0][1]
+    nxt = max((_letter_index(l) for _, l in used.values()), default=-1) + 1
+    return f"{grid}{_letters(nxt)}"
+
+
+def fill_camera(db: Session, img: Image, typed: str | None) -> list[str]:
+    """Blank Camera ID -> from grid + GPS. A bare letter typed (e.g. "B") -> grid + letter ("300B").
+    Returns warnings."""
+    typed = (typed or "").strip()
+    if not img.grid_id:
+        return []
+    if typed and re.fullmatch(r"[A-Za-z]{1,2}", typed):
+        img.camera_id = f"{img.grid_id}{typed.upper()}"
+        return []
+    if not typed:
+        if img.location is None:
+            return []
+        db.flush()
+        lat, lon = db.execute(text("SELECT ST_Y(location::geometry), ST_X(location::geometry) FROM images WHERE id = :id"),
+                              {"id": img.id}).one()
+        img.camera_id = suggest_camera(db, img.grid_id, lat, lon, exclude_id=img.id)
+        return []
+    m = re.fullmatch(r"(\d+)\s*[A-Za-z]{1,2}", typed)
+    if m and img.grid_id.isdigit() and m.group(1).lstrip("0") != img.grid_id.lstrip("0"):
+        return [f"Camera ID '{typed}' does not match grid {img.grid_id} where the GPS point lies"]
+    return []
 
 
 def apply_to_image(db: Session, img: Image, typed: dict | None = None) -> list[str]:
-    """Fill Range/Beat/Compartment from boundaries for an image with GPS. Boundary names win over
+    """Fill Range/Beat/Compartment/Grid ID from boundaries for an image with GPS. Boundary names win over
     typed ones; returns warnings where they differ."""
     if img.location is None:
         return []
@@ -242,7 +319,7 @@ def apply_to_image(db: Session, img: Image, typed: dict | None = None) -> list[s
         return ["GPS point is outside all loaded boundaries"] if db.execute(
             select(func.count()).select_from(Area).where(Area.archived_at.is_(None))).scalar() else []
     warnings = []
-    labels = {"range_name": "Range", "beat": "Beat", "compartment": "Compartment"}
+    labels = LABELS
     for k, v in found.items():
         if not v:
             continue
@@ -258,11 +335,10 @@ def reassign_all(db: Session) -> int:
     """Re-run the lookup for every photo with GPS (after boundaries change)."""
     sub = lambda col: (f"(SELECT a.{col} FROM areas a WHERE a.archived_at IS NULL AND a.{col} IS NOT NULL "
                        f"AND ST_Covers(a.geom, i.location::geometry) ORDER BY a.area_m2 NULLS LAST LIMIT 1)")
+    sets = ",\n          ".join(f"{c} = COALESCE({sub(c)}, i.{c})" for c in FIELDS)
     res = db.execute(text(f"""
         UPDATE images i SET
-          range_name = COALESCE({sub('range_name')}, i.range_name),
-          beat = COALESCE({sub('beat')}, i.beat),
-          compartment = COALESCE({sub('compartment')}, i.compartment),
+          {sets},
           area_source = 'kml'
         WHERE i.location IS NOT NULL AND EXISTS (
           SELECT 1 FROM areas a WHERE a.archived_at IS NULL AND ST_Covers(a.geom, i.location::geometry))

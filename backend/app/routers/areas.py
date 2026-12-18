@@ -1,4 +1,4 @@
-"""Admin upload of forest boundary KML/KMZ files and Range/Beat/Compartment lookup."""
+"""Admin upload of forest boundary KML/KMZ files and Range/Beat/Compartment/Grid lookup."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -39,10 +39,11 @@ async def preview(file: UploadFile = File(...), _: User = Depends(require("manag
 
 @router.post("/import")
 async def do_import(request: Request, file: UploadFile = File(...), layer: str = Form(""),
-                    range_field: str = Form(""), beat_field: str = Form(""), compartment_field: str = Form(""),
+                    range_field: str = Form(""), beat_field: str = Form(""), compartment_field: str = Form(""), grid_field: str = Form(""),
                     user: User = Depends(require("manage_areas")), db: Session = Depends(get_db)):
     parsed = await _read(file)
-    mapping = {"range_name": range_field or None, "beat": beat_field or None, "compartment": compartment_field or None}
+    mapping = {"range_name": range_field or None, "beat": beat_field or None, "compartment": compartment_field or None,
+               "grid_id": grid_field or None}
     try:
         r = areas.import_layer(db, user, parsed, mapping, layer or file.filename or "boundaries", _client_ip(request))
     except areas.KmlError as e:

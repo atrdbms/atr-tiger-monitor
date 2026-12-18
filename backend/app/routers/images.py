@@ -94,14 +94,25 @@ def ingest_bytes(db: Session, user: User, data: bytes, name: str, known_hashes: 
         if storage.hamming(ph, h) <= settings.near_dup_hamming:
             near = iid
             break
-    rel = storage.store_original(data, sha, name)
     cap, src = captured_at, "form"
     if exif.get("captured_at"):
         cap, src = exif["captured_at"].replace(tzinfo=ZoneInfo(settings.timezone)), "exif"
     pt = location or (_point(exif["lat"], exif["lon"]) if "lat" in exif else None)
+    typed_camera = (camera_id or "").strip()
+    if not typed_camera:
+        # Camera ID from the grid map (grid number + letter): needs a GPS point inside a loaded grid
+        grid = None
+        if pt:
+            lon_s, lat_s = pt.split("(")[1].rstrip(")").split()
+            grid = areas.lookup(db, float(lat_s), float(lon_s))["grid_id"]
+        if not grid:
+            return {"filename": name, "result": "error",
+                    "message": "No Camera ID: type one, or give GPS that falls inside the loaded grid map"
+                               + ("" if pt else " (this photo has no GPS)")}
+    rel = storage.store_original(data, sha, name)
     img = Image(
         sha256=sha, phash=ph, near_duplicate_of_id=near, original_filename=name[:300], original_path=rel,
-        file_size=len(data), width=bgr.shape[1], height=bgr.shape[0], camera_id=camera_id.strip(),
+        file_size=len(data), width=bgr.shape[1], height=bgr.shape[0], camera_id=typed_camera,
         grid_id=(grid_id or "").strip() or None, captured_at=cap, captured_at_source=src,
         range_name=(range_name or "").strip() or None, beat=(beat or "").strip() or None,
         compartment=(compartment or "").strip() or None, area_source="form",
@@ -111,11 +122,13 @@ def ingest_bytes(db: Session, user: User, data: bytes, name: str, known_hashes: 
     )
     db.add(img)
     db.flush()
-    area_warnings = areas.apply_to_image(db, img)  # Range / Beat / Compartment from loaded boundaries
+    area_warnings = areas.apply_to_image(db, img)  # Range / Beat / Compartment / Grid from loaded boundaries
+    area_warnings += areas.fill_camera(db, img, typed_camera)  # blank Camera ID -> grid + letter (300A)
     known_hashes.append((img.id, ph))
     audit.log(db, user, "image.upload", "image", img.id,
               {"filename": name, "sha256": sha, "camera_id": img.camera_id, "near_duplicate_of": near}, ip)
     r = {"filename": name, "result": "created", "image_id": img.id, "sha256": sha,
+         "camera_id": img.camera_id, "grid_id": img.grid_id,
          "range_name": img.range_name, "beat": img.beat, "compartment": img.compartment, "area_source": img.area_source}
     warns = []
     if near:
@@ -132,7 +145,7 @@ async def upload(
     request: Request,
     background: BackgroundTasks,
     files: list[UploadFile] = File(...),
-    camera_id: str = Form(...),
+    camera_id: str = Form(""),
     grid_id: str | None = Form(None),
     captured_at: str | None = Form(None),
     range_name: str | None = Form(None),
@@ -147,8 +160,6 @@ async def upload(
     user: User = Depends(require("upload")),
     db: Session = Depends(get_db),
 ):
-    if not camera_id.strip():
-        raise HTTPException(422, "Camera ID is required")
     form_time = _parse_time(captured_at)
     form_point = _point(lat, lon)
     ip = _client_ip(request)
