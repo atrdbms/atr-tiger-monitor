@@ -14,6 +14,7 @@ UPGRADES = [
     "ALTER TABLE images ADD COLUMN IF NOT EXISTS compartment varchar(120)",
     "ALTER TABLE images ADD COLUMN IF NOT EXISTS area_source varchar(16)",
     "CREATE INDEX IF NOT EXISTS ix_images_compartment ON images (compartment)",
+    "ALTER TABLE areas ADD COLUMN IF NOT EXISTS grid_id varchar(64)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret varchar(64)",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending varchar(64)",

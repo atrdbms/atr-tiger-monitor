@@ -243,6 +243,7 @@ class Area(SoftDelete, Base):
     range_name: Mapped[str | None] = mapped_column(String(120))
     beat: Mapped[str | None] = mapped_column(String(120))
     compartment: Mapped[str | None] = mapped_column(String(120))
+    grid_id: Mapped[str | None] = mapped_column(String(64))  # camera-trap grid cell, e.g. "300"
     geom = mapped_column(Geometry(geometry_type="MULTIPOLYGON", srid=4326, spatial_index=True))
     area_m2: Mapped[float | None] = mapped_column(Float)
     attributes: Mapped[dict | None] = mapped_column(JSON)

@@ -233,8 +233,8 @@ async function upload(m) {
   <p class="small" id="fcount"></p>
   <label id="byfolder-l" hidden><input type="checkbox" id="byfolder" style="width:auto"> Use each photo's folder name as its Camera ID (for cards sorted into one folder per camera)</label>
   <div class="grid g4">
-    <div><label>Camera ID *</label><input name="camera_id"></div>
-    <div><label>Grid ID</label><input name="grid_id"></div>
+    <div><label>Camera ID</label><input name="camera_id" placeholder="blank = auto from GPS (e.g. 300A)"></div>
+    <div><label>Grid ID</label><input name="grid_id" placeholder="auto from GPS if grid map loaded"></div>
     <div><label>Date and time (used if the photo has no EXIF time)</label><input name="captured_at" type="datetime-local"></div>
     <div><label>Body side shown</label><select name="viewpoint"><option value="unknown">Unknown / mixed</option><option value="left">Left flank</option><option value="right">Right flank</option><option value="front">Front</option></select></div>
     <div><label>Range</label><input name="range_name" placeholder="auto from GPS if boundaries loaded"></div>
@@ -256,9 +256,11 @@ async function upload(m) {
     const lat = parseFloat(uf.elements.lat.value), lon = parseFloat(uf.elements.lon.value);
     if (isNaN(lat) || isNaN(lon)) { $("#area").textContent = ""; return; }
     const a = await api(`/api/areas/lookup?lat=${lat}&lon=${lon}`);
-    if (!a.range_name && !a.beat && !a.compartment) { $("#area").textContent = "GPS point is outside the loaded boundary maps (or none are loaded). Type range and beat by hand."; return; }
-    $("#area").innerHTML = `From the boundary map: <b>Range</b> ${esc(a.range_name || "—")} · <b>Beat</b> ${esc(a.beat || "—")} · <b>Compartment</b> ${esc(a.compartment || "—")}. These will be used.`;
-    for (const k of ["range_name", "beat", "compartment"]) if (a[k]) uf.elements[k].value = a[k];
+    if (!a.range_name && !a.beat && !a.compartment && !a.grid_id) { $("#area").textContent = "GPS point is outside the loaded boundary maps (or none are loaded). Type range, beat and camera ID by hand."; return; }
+    $("#area").innerHTML = `From the boundary map: <b>Range</b> ${esc(a.range_name || "—")} · <b>Beat</b> ${esc(a.beat || "—")} · <b>Compartment</b> ${esc(a.compartment || "—")} · <b>Grid</b> ${esc(a.grid_id || "—")}. These will be used.`
+      + (a.camera_id ? ` Leave Camera ID blank to use <b>${esc(a.camera_id)}</b>, or type just a letter (e.g. B) for ${esc(a.grid_id)}B.` : "");
+    for (const k of ["range_name", "beat", "compartment", "grid_id"]) if (a[k]) uf.elements[k].value = a[k];
+    uf.elements.camera_id.placeholder = a.camera_id ? `blank = ${a.camera_id}` : "blank = auto from GPS (e.g. 300A)";
   });
   uf.elements.lat.addEventListener("change", findArea); uf.elements.lon.addEventListener("change", findArea);
   const IMG = /\.(jpe?g|png|tiff?)$/i;
@@ -302,13 +304,12 @@ async function upload(m) {
   let stopping = false;
   $("#stop").addEventListener("click", () => { stopping = true; $("#stop").textContent = "Stopping…"; });
   const row = x => `<tr><td>${esc(x.filename)}</td><td>${x.result === "created" ? pill("added", "good") : x.result === "duplicate" ? pill("duplicate - not added", "poor") : pill("error", "poor")}</td>
-        <td>${esc(x.message || "")}${x.result === "created" && (x.camera_id || x.range_name || x.beat || x.compartment) ? `<div class="small">${esc([x.camera_id, x.range_name, x.beat, x.compartment && "Compt " + x.compartment].filter(Boolean).join(" / "))}${x.area_source === "kml" ? " (area from boundary map)" : ""}</div>` : ""}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
+        <td>${esc(x.message || "")}${x.result === "created" && (x.camera_id || x.range_name || x.beat || x.compartment) ? `<div class="small">${esc([x.camera_id, x.grid_id && "Grid " + x.grid_id, x.range_name, x.beat, x.compartment && "Compt " + x.compartment].filter(Boolean).join(" / "))}${x.area_source === "kml" ? " (area from boundary map)" : ""}</div>` : ""}${x.warning ? `<div class="notice warn">${esc(x.warning)}</div>` : ""}
         ${x.image_id ? ` <a href="#/review/${x.image_id}">open #${x.image_id}</a>` : ""}</td></tr>`;
   $("#f").addEventListener("submit", guard(async e => {
     e.preventDefault();
     if (!picked.length) throw new Error("Choose photos or a folder first");
     const byFolder = $("#byfolder").checked && !$("#byfolder-l").hidden;
-    if (!byFolder && !e.target.elements.camera_id.value.trim()) throw new Error("Enter the Camera ID (or tick 'Use each photo's folder name as its Camera ID')");
     if (byFolder && picked.some(x => !dirOf(x.path))) throw new Error("Some photos are not inside a folder. Untick the folder option or type a Camera ID.");
     const base = [...new FormData(e.target)];
     // batches: one camera per batch, at most 10 photos or ~150 MB
@@ -344,7 +345,7 @@ async function upload(m) {
             await new Promise(ok => setTimeout(ok, 2000 * attempt));
           }
         }
-        r.results.forEach((x, i) => { x.filename = b.items[i] ? b.items[i].path : x.filename; if (b.cam) x.camera_id = b.cam; });
+        r.results.forEach((x, i) => { x.filename = b.items[i] ? b.items[i].path : x.filename; if (b.cam && !x.camera_id) x.camera_id = b.cam; });
         results.push(...r.results); done += b.items.length; tally();
       }
     } finally { $("#go").disabled = false; $("#stop").hidden = true; }
@@ -762,11 +763,13 @@ function securityCard(s) {
 async function boundariesCard() {
   const { layers } = await api("/api/areas");
   return `<div class="card" id="bnd"><h2>Forest boundaries (KML / KMZ)</h2>
-  <p class="small">Upload the Range, Beat or Compartment boundary map exported from QGIS or Google Earth. Every photo with GPS
-  then gets its Range, Beat and Compartment filled in automatically, including photos already in the system.
+  <p class="small">Upload the Range, Beat, Compartment or camera-trap Grid map exported from QGIS or Google Earth. Every photo with GPS
+  then gets its Range, Beat, Compartment and Grid ID filled in automatically, including photos already in the system.
   One compartment map that has Range and Beat columns is enough.</p>
-  ${layers.length ? `<table><tr><th>Map</th><th>Shapes</th><th>Ranges</th><th>Beats</th><th>With compartment</th><th>Loaded</th><th></th></tr>
-   ${layers.map(l => `<tr><td>${esc(l.layer)}</td><td>${l.polygons}</td><td>${l.ranges}</td><td>${l.beats}</td><td>${l.compartments}</td><td>${fmt(l.uploaded_at)}</td>
+  <p class="small">With a Grid map loaded, a photo uploaded with a blank Camera ID gets the grid number plus a letter: the first camera site
+  in grid 300 is 300A, the next one 300B, and so on. Photos within 50 m of an earlier camera in the same grid get that camera's letter.</p>
+  ${layers.length ? `<table><tr><th>Map</th><th>Shapes</th><th>Ranges</th><th>Beats</th><th>With compartment</th><th>Grids</th><th>Loaded</th><th></th></tr>
+   ${layers.map(l => `<tr><td>${esc(l.layer)}</td><td>${l.polygons}</td><td>${l.ranges}</td><td>${l.beats}</td><td>${l.compartments}</td><td>${l.grids || 0}</td><td>${fmt(l.uploaded_at)}</td>
    <td><button data-rmlayer="${esc(l.layer)}">Remove</button></td></tr>`).join("")}</table>` : `<p class="muted">No boundary maps loaded yet.</p>`}
   <p><label>Choose a .kml or .kmz file</label><input type="file" id="kml" accept=".kml,.kmz" style="width:auto"> <button id="kmlprev">Check file</button></p>
   <div id="kmlres"></div></div>`;
@@ -780,13 +783,13 @@ function wireBoundaries() {
     $("#kmlres").innerHTML = `<p class="muted">Reading ${esc(file.name)}…</p>`;
     const p = await api("/api/areas/preview", { method: "POST", body: fd });
     $("#kmlres").innerHTML = `<div class="notice ok">Found <b>${p.polygons}</b> boundary shapes${p.skipped ? ` (${p.skipped} points/lines ignored)` : ""}. Check that the columns below are right, then press Import.</div>
-     <div class="grid g3">${sel("mr", "Range", p.fields, p.suggested.range_name)}${sel("mb", "Beat", p.fields, p.suggested.beat)}${sel("mc", "Compartment", p.fields, p.suggested.compartment)}</div>
+     <div class="grid g4">${sel("mr", "Range", p.fields, p.suggested.range_name)}${sel("mb", "Beat", p.fields, p.suggested.beat)}${sel("mc", "Compartment", p.fields, p.suggested.compartment)}${sel("mg", "Grid ID", p.fields, p.suggested.grid_id)}</div>
      <label>Name of this map</label><input id="mlayer" value="${esc(p.layer)}">
      <p class="small muted">Importing a map with the same name again replaces the old version (the old one is kept on record).</p>
      <p><button class="primary" id="kmlimp">Import</button></p>`;
     $("#kmlimp").addEventListener("click", guard(async () => {
       const f2 = new FormData(); f2.append("file", file, file.name);
-      f2.append("layer", $("#mlayer").value); f2.append("range_field", $("#mr").value); f2.append("beat_field", $("#mb").value); f2.append("compartment_field", $("#mc").value);
+      f2.append("layer", $("#mlayer").value); f2.append("range_field", $("#mr").value); f2.append("beat_field", $("#mb").value); f2.append("compartment_field", $("#mc").value); f2.append("grid_field", $("#mg").value);
       $("#kmlimp").disabled = true; $("#kmlimp").textContent = "Importing…";
       try {
         const r = await api("/api/areas/import", { method: "POST", body: f2 });

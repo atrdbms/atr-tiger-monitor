@@ -95,6 +95,23 @@ names differ from the map, the map is used and the upload result shows a warning
 shapes keep what was typed. Importing a map with the same name again replaces it; removed maps are
 kept on record. Compartment appears in photo details, the Photos filter, tiger profiles and exports.
 
+## 1b. Grid ID and Camera ID from the grid map (admin, once)
+Import the camera-trap grid map (e.g. `Grids.kml`) the same way. The system suggests only the
+`Grid_ID` column for it (Range and Beat keep coming from the compartment map); press **Import**.
+
+Then, for every photo with GPS inside a grid:
+- **Grid ID** is filled in from the map (a typed Grid ID that differs is replaced, with a warning).
+- **Camera ID left blank** becomes the grid number plus a letter. The first camera site in grid 300
+  is **300A**, the next site **300B**, then **300C**. A photo within 50 m of an earlier photo in the
+  same grid gets that camera's letter (change the distance with `ATR_CAMERA_SITE_M` in `.env`).
+- Type **just a letter** (e.g. `B`) to choose the letter yourself, for example for the second camera
+  of a paired station at the same GPS point. It becomes 300B.
+- A full Camera ID typed by hand is kept; if its number is a different grid the upload shows a warning.
+
+A photo with a blank Camera ID and no GPS inside the grid map is refused with a message, so type the
+Camera ID for those. Typing latitude and longitude on the upload form shows the grid and the Camera
+ID that will be used before you upload.
+
 ## 5a. Auto-accept and spot-check (optional, OFF by default)
 An administrator can switch on **Settings → Auto-accept very strong matches**. Leave it off until the
 matcher has been tested on ATR's own verified camera-trap photos (see
