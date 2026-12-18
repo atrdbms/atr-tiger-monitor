@@ -142,6 +142,12 @@ def test_policy_forces_setup_before_anything_else(app_client, login):
         c5, r = _password_login("tf5")
         assert r.json()["user"]["must_setup_2fa"] is False
         assert c5.get("/api/tigers").status_code == 200
+        # "staff" mode: everyone except viewers.
+        assert admin.put("/api/settings/security", json={"require_2fa": "staff"}).status_code == 200
+        assert _password_login("tf5")[1].json()["user"]["must_setup_2fa"] is True
+        cv, r = _password_login("viewer")
+        assert r.json()["user"]["must_setup_2fa"] is False
+        assert cv.get("/api/tigers").status_code == 200
         # Non-admins cannot change the policy.
         assert login("bio1").put("/api/settings/security", json={"require_2fa": "none"}).status_code == 403
     finally:

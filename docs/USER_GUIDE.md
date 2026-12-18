@@ -24,7 +24,7 @@ Problems:
 - Lost or new phone: use a backup code, or ask an admin to press **Reset** in the 2-step column on the **Users** page. Then set it up again.
 - After 8 wrong passwords or codes the account waits 15 minutes. An admin can unlock it at once by resetting the password.
 
-Admins: **Settings > 2-step sign-in** can make it compulsory for admins or for everyone. Switch it on for your own account first.
+Admins: **Settings > 2-step sign-in** can make it compulsory for admins only, for all staff except viewers, or for everyone. Switch it on for your own account first.
 People without it are then sent to **My account** to set it up, and can do nothing else until they have.
 
 ## Roles

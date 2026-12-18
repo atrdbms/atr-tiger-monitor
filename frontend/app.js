@@ -754,7 +754,7 @@ function securityCard(s) {
   <p class="small">With 2-step sign-in, a person needs their password <b>and</b> a 6-digit code from a free app on their phone. Strongly advised before the
   system is opened to the internet. Each person sets it up under <a href="#/account">My account</a>.</p>
   <p class="small">Now: <b>${s.counts.with_2fa}</b> of ${s.counts.active_users} active users have it on (admins: ${s.counts.admins_with_2fa} of ${s.counts.admins}).</p>
-  ${opt("none", "Optional: each person decides")}${opt("admins", "Compulsory for admins")}${opt("all", "Compulsory for everyone")}
+  ${opt("none", "Optional: each person decides")}${opt("admins", "Compulsory for admins")}${opt("staff", "Compulsory for admins, biologists and operators (viewers do not need it)")}${opt("all", "Compulsory for everyone")}
   <p class="small muted">When compulsory, a person without it can only set it up after signing in, nothing else. Switch it on for your own account first.</p>
   <p><button class="primary" id="secsave">Save</button></p></div>`;
 }
