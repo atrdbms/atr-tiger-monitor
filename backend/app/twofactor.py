@@ -34,7 +34,7 @@ BACKUP_COUNT = 10
 BACKUP_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i
 
 KEY = "security"
-REQUIRE_CHOICES = ("none", "admins", "all")
+REQUIRE_CHOICES = ("none", "admins", "staff", "all")  # staff = everyone except viewers
 DEFAULTS = {"require_2fa": "none"}
 
 
@@ -162,4 +162,5 @@ def get_config(db: Session) -> dict:
 
 def required_for(db: Session, user: User) -> bool:
     mode = get_config(db)["require_2fa"]
-    return mode == "all" or (mode == "admins" and user.role == Role.admin)
+    return (mode == "all" or (mode == "admins" and user.role == Role.admin)
+            or (mode == "staff" and user.role != Role.viewer))
