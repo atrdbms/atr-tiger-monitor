@@ -38,6 +38,10 @@ async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        # The browser must check for a newer page and app.js after each update (it still reuses its copy
+        # when nothing changed), so staff never run an old app.js against a new server.
+        resp.headers["Cache-Control"] = "no-cache"
     resp.headers.setdefault("Referrer-Policy", "no-referrer")
     resp.headers.setdefault(
         "Content-Security-Policy",

@@ -461,3 +461,9 @@ def test_grid_map_fills_grid_and_camera_ids(login, photos, tmp_path):
     assert out["result"] == "error" and "No Camera ID" in out["message"]
     assert admin.post("/api/areas/archive", json={"layer": "Grids.kml", "reason": "test"}).json()["archived"] == 2
     assert admin.get("/api/audit/verify").json()["ok"]
+
+
+def test_page_and_app_js_are_revalidated(app_client):
+    for path in ("/", "/static/app.js"):
+        r = app_client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
