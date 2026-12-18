@@ -65,7 +65,7 @@ class Settings:
     near_dup_hamming: int = field(default_factory=lambda: int(os.environ.get("ATR_NEAR_DUP_HAMMING", "6")))
     # Photos in the same grid whose latitude and longitude are both within this many degrees of an earlier
     # camera share its letter (300A); only a point further away starts the next letter (300B).
-    camera_site_deg: float = field(default_factory=lambda: float(os.environ.get("ATR_CAMERA_SITE_DEG", "0.02")))
+    camera_site_deg: float = field(default_factory=lambda: float(os.environ.get("ATR_CAMERA_SITE_DEG", "0.01")))
 
     # Link with the Tiger Monitoring website (Google Apps Script web app). Empty = off.
     # Photos staff upload there (and tick "send for identification") are fetched every few
