@@ -250,7 +250,8 @@ def stats(user: User = Depends(current_user), db: Session = Depends(get_db)):
 def _rows(db: Session, user: User):
     stmt = (select(Image).where(Image.status.in_(VERIFIED), Image.archived_at.is_(None)).order_by(Image.captured_at))
     for i in db.execute(stmt).scalars():
-        r = {"image_id": i.id, "tiger_code": i.tiger.code if i.tiger else "", "side": i.viewpoint.value,
+        r = {"image_id": i.id, "tiger_name": (i.tiger.name or "") if i.tiger else "",
+             "tiger_code": i.tiger.code if i.tiger else "", "side": i.viewpoint.value,
              "captured_at": i.captured_at.isoformat() if i.captured_at else "", "camera_id": i.camera_id,
              "grid_id": i.grid_id or "", "range": i.range_name or "", "beat": i.beat or "",
              "compartment": i.compartment or "",
@@ -267,7 +268,7 @@ def _rows(db: Session, user: User):
 def export_csv(request: Request, user: User = Depends(require("export")), db: Session = Depends(get_db)):
     rows = list(_rows(db, user))
     buf = io.StringIO()
-    cols = ["image_id", "tiger_code", "side", "captured_at", "camera_id", "grid_id", "range", "beat", "compartment", "night_ir", "quality",
+    cols = ["image_id", "tiger_name", "tiger_code", "side", "captured_at", "camera_id", "grid_id", "range", "beat", "compartment", "night_ir", "quality",
             "verified_by", "sha256"] + (["lat", "lon"] if can(user, "view_gps") else [])
     w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()

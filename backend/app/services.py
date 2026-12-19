@@ -43,6 +43,7 @@ def image_out(img: Image, user: User, full: bool = False) -> dict:
         "is_night_ir": img.is_night_ir,
         "tiger_id": img.tiger_id,
         "tiger_code": img.tiger.code if img.tiger else None,
+        "tiger_name": img.tiger.name if img.tiger else None,
         "is_reference": img.is_reference,
         "auto_accepted": bool(img.auto_accepted),
         "auto_checked": bool(img.auto_checked),

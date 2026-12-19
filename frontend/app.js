@@ -2,6 +2,10 @@
 /* ATR Tiger ID - single-page interface (no build step, no external libraries). */
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+// Tigers are shown by their name (e.g. "ATR M 23"); the system ID (ATR-T-001) is secondary.
+const tName = (code, name) => esc((name || "").trim() || code || "");
+const tSub = (code, name) => (name || "").trim() && code ? ` <span class="muted" style="font-size:12px">${esc(code)}</span>` : "";
+const tLabel = (code, name) => tName(code, name) + tSub(code, name);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ME = { user: null };
 const can = p => ME.user && ME.user.permissions.includes(p);
@@ -372,9 +376,9 @@ async function queue(m, kind = "first") {
   ${kind === "second" ? `<div class="notice">A different biologist must confirm each new tiger${""} and each match. Your own first reviews are marked and cannot be confirmed by you.</div>` : ""}
   ${rows.length ? `<div class="thumbs">${rows.map(r => `<a class="thumb" href="#/${target}/${r.id}"><img loading="lazy" src="${imgUrl(r.id, "thumb")}" alt="">
   <div><b>#${r.id}</b> ${esc(r.camera_id)} · ${esc(r.viewpoint)} ${r.is_night_ir ? pill("IR", "ir") : ""} ${qpill(r.quality_grade)}<br>${fmt(r.captured_at)}
-  ${r.top_candidate && r.top_candidate.band !== "weak" ? `<br><span class="ai-label">AI suggests</span> ${esc(r.top_candidate.tiger_code)} ${pill(r.top_candidate.band, r.top_candidate.band)}`
+  ${r.top_candidate && r.top_candidate.band !== "weak" ? `<br><span class="ai-label">AI suggests</span> ${tLabel(r.top_candidate.tiger_code, r.top_candidate.tiger_name)} ${pill(r.top_candidate.band, r.top_candidate.band)}`
     : r.status === "pending_review" ? `<br><span class="muted">No likely match found</span>` : ""}
-  ${r.auto_accepted ? `<br>${pill("auto-accepted", "auto")} → ${esc(r.tiger_code || "")}` : ""}
+  ${r.auto_accepted ? `<br>${pill("auto-accepted", "auto")} → ${tName(r.tiger_code, r.tiger_name)}` : ""}
   ${r.first_review ? `<br>1st: ${esc(r.first_review.decision)} by ${esc(r.first_review.reviewer)}${r.mine ? " (you)" : ""}` : ""}
   ${r.near_duplicate_of_id ? `<br>${pill("near-duplicate of #" + r.near_duplicate_of_id, "fair")}` : ""}
   ${r.status === "failed" ? `<br>${pill("failed", "poor")}` : ""}</div></a>`).join("")}</div>` : `<p class="muted">Nothing here.</p>`}`;
@@ -446,7 +450,7 @@ async function reviewView(m, id) {
   const mode = img.status === "awaiting_second_review" ? "second" : img.status === "disputed" ? "dispute"
     : ["pending_review", "uncertain"].includes(img.status) ? "first" : "done";
   const first = (img.reviews || []).filter(r => r.stage === 1).slice(-1)[0];
-  m.innerHTML = `<h1>Photo #${img.id} ${statusPill(img.status)} ${img.tiger_code ? `→ <a href="#/tiger/${img.tiger_id}">${esc(img.tiger_code)}</a>` : ""} ${img.auto_accepted ? pill(img.auto_checked ? "auto-accepted · spot-checked" : "auto-accepted · not yet checked", "auto") : ""}</h1>
+  m.innerHTML = `<h1>Photo #${img.id} ${statusPill(img.status)} ${img.tiger_code ? `→ <a href="#/tiger/${img.tiger_id}">${tName(img.tiger_code, img.tiger_name)}</a>${tSub(img.tiger_code, img.tiger_name)}` : ""} ${img.auto_accepted ? pill(img.auto_checked ? "auto-accepted · spot-checked" : "auto-accepted · not yet checked", "auto") : ""}</h1>
   <div class="grid g2" style="grid-template-columns:5fr 6fr">
   <div>
     <div class="card"><h3>Photo being identified</h3>
@@ -487,22 +491,22 @@ async function reviewView(m, id) {
     const r = await api(`/api/images/${img.id}/verify-checksum`); toast(r.ok ? "Original file matches its SHA-256 checksum" : "CHECKSUM MISMATCH - report to admin", !r.ok);
   }));
 }
-const tigerCode = (list, id) => (list.find(t => t.id === id) || {}).code || `tiger ${id}`;
+const tigerCode = (list, id) => { const t = list.find(t => t.id === id) || {}; return (t.name || "").trim() || t.code || `tiger ${id}`; };
 
 function candCard(img, c) {
   return `<div class="cand" data-cand="${c.tiger_id}"><div class="row" style="justify-content:space-between">
-   <div><span class="ai-label">Suggestion ${c.rank}</span> <b style="font-size:17px"><a href="#/tiger/${c.tiger_id}">${esc(c.tiger_code)}</a></b> ${esc(c.tiger_name || "")}
+   <div><span class="ai-label">Suggestion ${c.rank}</span> <b style="font-size:17px"><a href="#/tiger/${c.tiger_id}">${tName(c.tiger_code, c.tiger_name)}</a></b>${tSub(c.tiger_code, c.tiger_name)}
    ${c.tiger_status === "provisional" ? pill("provisional", "prov") : ""}</div>
    <div>${pill(c.inliers + " matching points · " + c.band, c.band)} ${c.embedding_similarity != null ? pill("embedding " + c.embedding_similarity) : ""}</div></div>
    <div class="pair" style="margin-top:8px"><figure style="margin:0"><img src="${imgUrl(img.id, "crop")}" alt=""><figcaption>This photo · ${esc(img.viewpoint)} ${img.is_night_ir ? "· IR" : ""}</figcaption></figure>
-   <figure style="margin:0"><img src="${imgUrl(c.ref_image_id, "crop")}" alt=""><figcaption>${esc(c.tiger_code)} photo #${c.ref_image_id} · ${esc(c.ref_viewpoint)} ${c.ref_night_ir ? "· IR" : ""} · best of ${c.refs_compared} compared</figcaption></figure></div>
+   <figure style="margin:0"><img src="${imgUrl(c.ref_image_id, "crop")}" alt=""><figcaption>${tName(c.tiger_code, c.tiger_name)} photo #${c.ref_image_id} · ${esc(c.ref_viewpoint)} ${c.ref_night_ir ? "· IR" : ""} · best of ${c.refs_compared} compared</figcaption></figure></div>
    <p class="row"><button data-show="${c.ref_image_id}">Show matching stripe points</button>
-   ${["pending_review", "uncertain"].includes(img.status) && can("review") ? `<button class="ok" data-pick="${c.tiger_id}">This is ${esc(c.tiger_code)}</button>` : ""}</p>
+   ${["pending_review", "uncertain"].includes(img.status) && can("review") ? `<button class="ok" data-pick="${c.tiger_id}">This is ${tName(c.tiger_code, c.tiger_name)}</button>` : ""}</p>
    <div id="vis-${c.ref_image_id}" hidden></div></div>`;
 }
 
 function tigerOptions(list, sel) {
-  return `<option value="">— choose tiger —</option>` + list.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${esc(t.code)} ${esc(t.name || "")} ${t.status === "provisional" ? "(provisional)" : ""}</option>`).join("");
+  return `<option value="">— choose tiger —</option>` + list.map(t => `<option value="${t.id}" ${t.id === sel ? "selected" : ""}>${tName(t.code, t.name)}${(t.name || "").trim() ? ` (${esc(t.code)})` : ""} ${t.status === "provisional" ? "(provisional)" : ""}</option>`).join("");
 }
 
 function decisionPanel(img, mode, first, cands, tigersList) {
@@ -515,7 +519,7 @@ function decisionPanel(img, mode, first, cands, tigersList) {
       <button class="warn" data-d="uncertain">Uncertain</button><button class="bad" data-d="rejected">Reject photo</button></div>
     <div id="dx" style="margin-top:10px">
       <div data-for="confirmed_match" hidden><label>Tiger</label><select id="tsel">${tigerOptions(tigersList, cands[0] && cands[0].tiger_id)}</select></div>
-      <div data-for="new_tiger" hidden class="grid g3"><div><label>Name / local code</label><input id="nt_name"></div>
+      <div data-for="new_tiger" hidden class="grid g3"><div><label>Tiger name (e.g. ATR M 23)</label><input id="nt_name"></div>
         <div><label>Sex</label><select id="nt_sex"><option>unknown</option><option>male</option><option>female</option></select></div>
         <div><label>Age class</label><select id="nt_age"><option>unknown</option><option>cub</option><option>subadult</option><option>adult</option></select></div>
         <p class="small muted" style="grid-column:1/-1">The new ID is provisional until a second biologist agrees.</p></div>
@@ -539,7 +543,7 @@ function decisionPanel(img, mode, first, cands, tigersList) {
     <label>Reason (required)</label><textarea id="rreason"></textarea><p><button class="primary" id="rsend">Resolve</button></p></div>`;
   if (mode === "dispute") return `<div class="card"><p>Reviewers disagree. An administrator will resolve it.</p></div>`;
   if (img.auto_accepted && !img.auto_checked && img.status === "confirmed" && can("review")) return `<div class="card" id="dp"><h3>Spot-check this automatic match</h3>
-    <div class="notice warn">No person has looked at this yet. The automatic rule matched it to <b>${esc(img.tiger_code)}</b>${first && first.suggested_score ? ` (${first.suggested_score} matching points)` : ""}. Compare the stripes on the right.</div>
+    <div class="notice warn">No person has looked at this yet. The automatic rule matched it to <b>${tName(img.tiger_code, img.tiger_name)}</b>${first && first.suggested_score ? ` (${first.suggested_score} matching points)` : ""}. Compare the stripes on the right.</div>
     <div class="row"><button class="ok" id="spok">Looks right</button><button class="bad" id="spbad">Wrong - undo</button></div>
     <div id="spw" hidden><label>What is wrong? (required)</label><textarea id="spr"></textarea>
     <p class="small muted">The photo goes back to the review queue without an identity. The automatic decision and your reason stay on record.</p>
@@ -588,7 +592,7 @@ async function tigers(m) {
   <input id="flt" placeholder="Search ID or name" style="max-width:320px;margin-bottom:12px">
   <div class="thumbs" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">${list.map(t => `<a class="thumb" data-s="${esc((t.code + " " + (t.name || "")).toLowerCase())}" href="#/tiger/${t.id}">
    <div class="pair" style="padding:6px">${["left", "right"].map(s => t.reference_images[s] ? `<img src="${imgUrl(t.reference_images[s], "crop")}" alt="" style="height:90px;object-fit:cover">` : `<div class="muted small" style="height:90px;display:flex;align-items:center;justify-content:center;background:#f1eee8;border-radius:6px">no ${s} flank</div>`).join("")}</div>
-   <div><b style="font-size:16px">${esc(t.code)}</b> ${esc(t.name || "")} ${t.status === "provisional" ? pill("provisional", "prov") : ""}<br>
+   <div><b style="font-size:16px">${tName(t.code, t.name)}</b>${tSub(t.code, t.name)} ${t.status === "provisional" ? pill("provisional", "prov") : ""}<br>
    ${esc(t.sex)} · ${esc(t.age_class)} · ${t.detections} detections (L ${t.left_count} / R ${t.right_count})<br>
    <span class="muted">${fmtD(t.first_seen)} – ${fmtD(t.last_seen)}</span></div></a>`).join("")}</div>`;
   $("#flt").addEventListener("input", e => { const v = e.target.value.toLowerCase(); $$("[data-s]").forEach(x => x.hidden = !x.dataset.s.includes(v)); });
@@ -600,23 +604,23 @@ async function tigerView(m, id) {
   const gallery = imgs => imgs.length ? `<div class="thumbs">${imgs.map(i => `<a class="thumb" href="#/review/${i.id}"><img src="${imgUrl(i.id, "crop")}" alt="">
      <div>#${i.id} ${i.is_reference ? pill("reference", "good") : ""} ${i.is_night_ir ? pill("IR", "ir") : ""}<br>${fmt(i.captured_at)}<br>${esc(i.camera_id)} · ${esc(i.beat || "")}</div></a>`).join("")}</div>` : `<p class="muted small">None yet.</p>`;
   const pending = t.images.filter(i => !["confirmed", "new_tiger"].includes(i.status));
-  m.innerHTML = `<h1>${esc(t.code)} ${esc(t.name || "")} ${t.status !== "active" ? pill(t.status, "prov") : ""}</h1>
+  m.innerHTML = `<h1>${tName(t.code, t.name)}${tSub(t.code, t.name)} ${t.status !== "active" ? pill(t.status, "prov") : ""}</h1>
   ${t.merged_into_id ? `<div class="notice warn">Merged into <a href="#/tiger/${t.merged_into_id}">another profile</a>.</div>` : ""}
   <div class="grid g2"><div class="card"><div class="kv">
-   <div>Tiger ID</div><div><b>${esc(t.code)}</b></div><div>Name / local code</div><div>${esc(t.name || "—")}</div>
+   <div>Tiger name</div><div><b>${esc(t.name || "—")}</b></div><div>System ID (optional)</div><div>${esc(t.code)}</div>
    <div>Sex</div><div>${esc(t.sex)}</div><div>Age class</div><div>${esc(t.age_class)}</div>
    <div>First detection</div><div>${fmt(t.first_seen)}</div><div>Latest detection</div><div>${fmt(t.last_seen)}</div>
    <div>Verified detections</div><div>${t.detections}</div><div>Notes</div><div>${esc(t.notes || "—")}</div>
    ${t.merged_from.length ? `<div>Merged from</div><div>${t.merged_from.map(x => esc(x.code)).join(", ")}</div>` : ""}</div>
    ${can("edit_tiger") ? `<details style="margin-top:10px"><summary>Edit profile</summary><form id="ef" class="grid g2">
-     <div><label>Name / local code</label><input name="name" value="${esc(t.name || "")}"></div>
+     <div><label>Tiger name</label><input name="name" value="${esc(t.name || "")}"></div>
      <div><label>Sex</label><select name="sex">${["unknown", "male", "female"].map(v => `<option ${v === t.sex ? "selected" : ""}>${v}</option>`).join("")}</select></div>
      <div><label>Age class</label><select name="age_class">${["unknown", "cub", "subadult", "adult"].map(v => `<option ${v === t.age_class ? "selected" : ""}>${v}</option>`).join("")}</select></div>
      <div><label>Notes</label><input name="notes" value="${esc(t.notes || "")}"></div><div><button class="primary">Save</button></div></form></details>` : ""}
    ${can("merge_tiger") && t.status !== "merged" ? `<details style="margin-top:10px"><summary>Merge into another tiger (admin)</summary>
      <p class="small muted">Use when two profiles turn out to be one animal, for example its left and right flanks were created separately and are now confirmed together.</p>
-     <select id="mt">${(await api("/api/tigers")).filter(x => x.id !== t.id).map(x => `<option value="${x.id}">${esc(x.code)} ${esc(x.name || "")}</option>`).join("")}</select>
-     <label>Reason (required)</label><input id="mr"><p><button class="bad" id="mgo">Merge ${esc(t.code)} into selected</button></p></details>` : ""}
+     <select id="mt">${(await api("/api/tigers")).filter(x => x.id !== t.id).map(x => `<option value="${x.id}">${tName(x.code, x.name)}${(x.name || "").trim() ? ` (${esc(x.code)})` : ""}</option>`).join("")}</select>
+     <label>Reason (required)</label><input id="mr"><p><button class="bad" id="mgo">Merge ${tName(t.code, t.name)} into selected</button></p></details>` : ""}
   </div>
   <div class="card"><h3>Injuries and identifying marks</h3>
    ${t.marks.length ? `<ul>${t.marks.map(k => `<li><b>${esc(k.kind)}</b>: ${esc(k.description)} <span class="muted small">${fmtD(k.observed_on)}${k.image_id ? ` · photo <a href="#/review/${k.image_id}">#${k.image_id}</a>` : ""}</span></li>`).join("")}</ul>` : `<p class="muted">None recorded.</p>`}
@@ -660,7 +664,7 @@ async function images(m) {
     const qs = new URLSearchParams([...new FormData(f)].filter(([, v]) => v));
     const r = await api(`/api/images?${qs}`);
     $("#res").innerHTML = `<p class="muted">${r.total} photo(s)</p><div class="thumbs">${r.items.map(i => `<a class="thumb" href="#/${i.status === "needs_crop" ? "crop" : "review"}/${i.id}"><img loading="lazy" src="${imgUrl(i.id, "thumb")}" alt="">
-     <div><b>#${i.id}</b> ${i.tiger_code ? esc(i.tiger_code) : ""} ${statusPill(i.status)}<br>${fmt(i.captured_at)} · ${esc(i.camera_id)} ${i.is_night_ir ? pill("IR", "ir") : ""}</div></a>`).join("")}</div>`;
+     <div><b>#${i.id}</b> ${i.tiger_code ? tName(i.tiger_code, i.tiger_name) : ""} ${statusPill(i.status)}<br>${fmt(i.captured_at)} · ${esc(i.camera_id)} ${i.is_night_ir ? pill("IR", "ir") : ""}</div></a>`).join("")}</div>`;
   };
   f.addEventListener("submit", guard(async e => { e.preventDefault(); await load(); }));
   for (const [k, v] of p) if (f.elements[k]) f.elements[k].value = v;
