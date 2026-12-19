@@ -13,7 +13,7 @@ verified tiger profiles. It follows the workflow in the ATR specification:
    and a picture of the matching stripe points.
 4. **Human verification**: a biologist chooses *Confirmed match*, *New tiger*, *Uncertain* or *Rejected*.
    **By default the software never assigns an identity by itself.** New tigers, and by default every match, need a
-   **second biologist**. Disagreements are recorded and resolved by an administrator. An administrator can
+   **second check by an administrator**. Disagreements are recorded and resolved by an administrator. An administrator can
    switch on an optional *auto-accept* for very strong matches to already-verified tigers (off by default,
    always spot-checked by a biologist; see [docs/USER_GUIDE.md](docs/USER_GUIDE.md)). Keep it off until
    the matcher has been validated on ATR's own photos.

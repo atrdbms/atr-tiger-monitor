@@ -19,7 +19,7 @@
 | No identification from very blurred or obstructed photos | Quality grade (sharpness, brightness, contrast, resolution). "Poor" blocks identification unless a written override is given; obstruction is judged by the reviewer, who can reject. |
 | Compare compatible viewpoints | Side recorded at upload/crop; must be set before a decision; gallery filtered by side. |
 | AI score is not proof; label AI results as suggestions | Every screen says "suggested match"; scores shown as matching-point counts with weak/moderate/strong bands. |
-| Two-person verification | New tigers always; matches by default (`ATR_SECOND_REVIEW_FOR_MATCHES`). The second reviewer must be a different person. |
+| Two-person verification | New tigers always; matches by default (`ATR_SECOND_REVIEW_FOR_MATCHES`). The second check is done by an admin, who must be a different person from the first reviewer. |
 | Unknown/new individual option | "New tiger" and "Uncertain" decisions. |
 | Record disagreements | Second-review disagreements are stored with reasons; disputes resolved by an administrator; all reviews are append-only. |
 | Test on photos not used for training | `scripts/evaluate.py --session <held-out season>`; `train_embedding.py --holdout-session`. |

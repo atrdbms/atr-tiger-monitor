@@ -88,8 +88,8 @@ def test_website_photo_is_fetched_reported_and_confirmed(login, fake):
     r = bio1.post(f"/api/images/{img_id}/review", json={"decision": "new_tiger", "new_tiger": {"name": "ATR M 99"}})
     assert r.status_code == 200, r.text
     sheet_sync.run_once()
-    assert fake.updates[-1]["status"] == "Waiting for second biologist"
-    assert bio2.post(f"/api/images/{img_id}/second-review", json={"agree": True}).status_code == 200
+    assert fake.updates[-1]["status"] == "Waiting for admin"
+    assert login("admin").post(f"/api/images/{img_id}/second-review", json={"agree": True}).status_code == 200
     sheet_sync.run_once()
     last = fake.updates[-1]
     assert last["status"] == "New tiger" and last["final"] and last["tigerId"] == "ATR M 99"
@@ -120,7 +120,7 @@ def test_photo_identified_here_is_added_to_the_sheet_once(login, fake):
     op.put(f"/api/images/{img_id}/crop", json={"box": box})
     assert sheet_sync.run_once()["new_sheet_rows"] == 0  # not decided yet
     bio1.post(f"/api/images/{img_id}/review", json={"decision": "new_tiger", "new_tiger": {"name": "ATR F 7"}})
-    bio2.post(f"/api/images/{img_id}/second-review", json={"agree": True})
+    login("admin").post(f"/api/images/{img_id}/second-review", json={"agree": True})
     assert sheet_sync.run_once()["new_sheet_rows"] == 1
     ex = next(v["exported"] for v in fake.queue.values() if "exported" in v)
     assert ex["imageNo"] == img_id and ex["tigerId"] == "ATR F 7" and ex["status"] == "New tiger"

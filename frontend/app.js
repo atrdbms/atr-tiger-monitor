@@ -10,7 +10,7 @@ const fmtD = iso => iso ? new Date(iso).toLocaleDateString("en-IN", { dateStyle:
 const imgUrl = (id, kind) => `/api/images/${id}/file/${kind}`;
 const STATUS = {
   processing: "Processing", needs_crop: "Needs crop", pending_review: "Waiting for review",
-  awaiting_second_review: "Waiting for 2nd review", disputed: "Reviewers disagree", confirmed: "Confirmed match",
+  awaiting_second_review: "Waiting for admin", disputed: "Reviewers disagree", confirmed: "Confirmed match",
   new_tiger: "New tiger (verified)", uncertain: "Uncertain", rejected: "Rejected", failed: "Processing failed"
 };
 
@@ -54,7 +54,8 @@ async function nav() {
   const links = [["#/", "Dashboard"]];
   if (can("upload")) links.push(["#/upload", "Upload"]);
   if (can("set_crop")) links.push(["#/queue/crop", "Crop", counts.needs_crop]);
-  if (can("review")) links.push(["#/queue/first", "Review", counts.pending_review], ["#/queue/second", "2nd review", counts.awaiting_second_review]);
+  if (can("review")) links.push(["#/queue/first", "Review", counts.pending_review]);
+  if (can("second_review")) links.push(["#/queue/second", "Admin check", counts.awaiting_second_review]);
   if (can("review") || can("resolve_dispute")) links.push(["#/queue/disputed", "Disputes", counts.disputed]);
   if (can("review") && spot) links.push(["#/queue/spotcheck", "Spot-check", spot]);
   links.push(["#/tigers", "Tigers"], ["#/images", "Photos"]);
@@ -208,7 +209,7 @@ async function dashboard(m) {
   m.innerHTML = `<h1>Dashboard</h1>
   <div class="grid g4">
     ${[["Tigers (verified)", tig, "#/tigers"], ["Provisional tigers", prov, "#/tigers"], ["Needs crop", n("needs_crop"), "#/queue/crop"],
-      ["Waiting for review", n("pending_review"), "#/queue/first"], ["Waiting for 2nd review", n("awaiting_second_review"), "#/queue/second"],
+      ["Waiting for review", n("pending_review"), "#/queue/first"], ["Waiting for admin", n("awaiting_second_review"), "#/queue/second"],
       ["Disputed", n("disputed"), "#/queue/disputed"], ["Uncertain", n("uncertain"), "#/queue/uncertain"],
       ["Processing / failed", n("processing") + n("failed"), "#/queue/processing"]]
       .concat(s.auto_accepted_unchecked ? [["Auto-accepted, not yet spot-checked", s.auto_accepted_unchecked, "#/queue/spotcheck"]] : [])
@@ -362,14 +363,14 @@ async function upload(m) {
 
 /* ------------------------------------------------------------------ queues */
 async function queue(m, kind = "first") {
-  const titles = { crop: "Crop queue - draw a box around the tiger's flank", first: "Review queue", second: "Second review (two-person verification)",
+  const titles = { crop: "Crop queue - draw a box around the tiger's flank", first: "Review queue", second: "Admin check (two-person verification)",
     disputed: "Disputes - reviewers disagreed", uncertain: "Uncertain photos", processing: "Processing / failed",
     spotcheck: "Spot-check auto-accepted matches" };
   const rows = await api(`/api/review/queue?kind=${kind}`);
   const target = kind === "crop" ? "crop" : "review";
   m.innerHTML = `<h1>${titles[kind] || kind}</h1>
   ${kind === "spotcheck" ? `<div class="notice warn">These matches were confirmed by the automatic rule, not by a person. Open each one, compare the stripes, and press <b>Looks right</b> or <b>Wrong - undo</b>.</div>` : ""}
-  ${kind === "second" ? `<div class="notice">A different biologist must confirm each new tiger${""} and each match. Your own first reviews are marked and cannot be confirmed by you.</div>` : ""}
+  ${kind === "second" ? `<div class="notice">An admin confirms each new tiger and each match decided by a biologist. Your own first reviews are marked and cannot be confirmed by you.</div>` : ""}
   ${rows.length ? `<div class="thumbs">${rows.map(r => `<a class="thumb" href="#/${target}/${r.id}"><img loading="lazy" src="${imgUrl(r.id, "thumb")}" alt="">
   <div><b>#${r.id}</b> ${esc(r.camera_id)} · ${esc(r.viewpoint)} ${r.is_night_ir ? pill("IR", "ir") : ""} ${qpill(r.quality_grade)}<br>${fmt(r.captured_at)}
   ${r.top_candidate && r.top_candidate.band !== "weak" ? `<br><span class="ai-label">AI suggests</span> ${esc(r.top_candidate.tiger_code)} ${pill(r.top_candidate.band, r.top_candidate.band)}`
@@ -518,15 +519,15 @@ function decisionPanel(img, mode, first, cands, tigersList) {
       <div data-for="new_tiger" hidden class="grid g3"><div><label>Name / local code</label><input id="nt_name"></div>
         <div><label>Sex</label><select id="nt_sex"><option>unknown</option><option>male</option><option>female</option></select></div>
         <div><label>Age class</label><select id="nt_age"><option>unknown</option><option>cub</option><option>subadult</option><option>adult</option></select></div>
-        <p class="small muted" style="grid-column:1/-1">The new ID is provisional until a second biologist agrees.</p></div>
+        <p class="small muted" style="grid-column:1/-1">The new ID is provisional until an admin agrees.</p></div>
       ${img.quality_grade === "poor" ? `<div><label>Quality is poor. To identify anyway, give a reason (otherwise reject the photo):</label><input id="qo"></div>` : ""}
       <label>Reason / notes (required for uncertain, reject, new flank, or overruling a strong suggestion)</label><textarea id="reason"></textarea>
       <p><button class="primary" id="submit" disabled>Submit decision</button></p></div></div>`;
-  if (mode === "second" && can("review")) {
+  if (mode === "second" && can("second_review")) {
     const mine = first && first.reviewer_username === ME.user.username;
-    return `<div class="card" id="dp"><h3>Second review</h3>
+    return `<div class="card" id="dp"><h3>Admin check</h3>
     <p>First reviewer <b>${esc(first.reviewer)}</b> decided <b>${esc(first.decision)}</b>${first.tiger_id ? ` → <b>${esc(tigerCode(tigersList, first.tiger_id))}</b>` : ""}${first.reason ? `: “${esc(first.reason)}”` : ""}.</p>
-    ${mine ? `<div class="notice warn">You made the first review. Another biologist must do the second review.</div>` : `
+    ${mine ? `<div class="notice warn">You made the first review. Another admin must do the check.</div>` : `
     <div class="row"><button class="ok" id="agree">I agree</button><button class="bad" id="disagree">I disagree</button></div>
     <div id="dis" hidden><label>What do you think it is?</label><select id="altd"><option value="uncertain">Uncertain</option><option value="confirmed_match">A different known tiger</option><option value="new_tiger">A new tiger</option><option value="rejected">Should be rejected</option></select>
     <select id="altt" style="margin-top:6px">${tigerOptions(tigersList)}</select>
@@ -693,7 +694,7 @@ async function usersView(m) {
    <div><label>Designation</label><input name="designation"></div>
    <div><label>Role</label><select name="role"><option>operator</option><option>biologist</option><option>viewer</option><option>admin</option></select></div>
    <div><label>Initial password (min 10)</label><input name="password" type="password" required minlength="10"></div><div><label>&nbsp;</label><button class="primary">Create</button></div></form>
-   <div class="card small muted">Roles: <b>admin</b> manages users, resolves disputes, merges and archives; <b>biologist</b> verifies identities and sees GPS;
+   <div class="card small muted">Roles: <b>admin</b> does the second check of identities, manages users, resolves disputes, merges and archives; <b>biologist</b> verifies identities and sees GPS;
    <b>operator</b> uploads and crops; <b>viewer</b> read-only, no GPS, no originals.</div>`;
   $$("[data-role]").forEach(s => s.addEventListener("change", guard(async () => { await api(`/api/users/${s.dataset.role}`, { method: "PATCH", json: { role: s.value } }); toast("Role changed"); })));
   $$("[data-act]").forEach(c => c.addEventListener("change", guard(async () => { await api(`/api/users/${c.dataset.act}`, { method: "PATCH", json: { is_active: c.checked } }); toast(c.checked ? "Enabled" : "Disabled"); })));

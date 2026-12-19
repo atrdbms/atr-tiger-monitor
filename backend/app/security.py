@@ -19,6 +19,8 @@ PERMISSIONS: dict[str, set[Role]] = {
     "upload": {Role.admin, Role.operator, Role.biologist},
     "set_crop": {Role.admin, Role.operator, Role.biologist},
     "review": {Role.admin, Role.biologist},
+    # The second check (two-person verification) is done by an administrator.
+    "second_review": {Role.admin},
     "resolve_dispute": {Role.admin},
     "edit_tiger": {Role.admin, Role.biologist},
     "merge_tiger": {Role.admin},

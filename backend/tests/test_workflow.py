@@ -88,7 +88,8 @@ def test_crop_quality_and_first_new_tiger(login, photos):
 
     # same person cannot do the second review
     assert bio1.post(f"/api/images/{S['A1']}/second-review", json={"agree": True}).status_code == 403
-    r = bio2.post(f"/api/images/{S['A1']}/second-review", json={"agree": True})
+    assert bio2.post(f"/api/images/{S['A1']}/second-review", json={"agree": True}).status_code == 403  # biologists no longer do the 2nd check
+    r = login("admin").post(f"/api/images/{S['A1']}/second-review", json={"agree": True})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "new_tiger"
     assert r.json()["is_reference"] is True
@@ -112,7 +113,7 @@ def test_infrared_photo_of_same_tiger_is_top_suggestion(login, photos):
 
     r = bio1.post(f"/api/images/{S['A2']}/review", json={"decision": "confirmed_match", "tiger_id": top["tiger_id"]})
     assert r.json()["status"] == "awaiting_second_review"
-    r = bio2.post(f"/api/images/{S['A2']}/second-review", json={"agree": True})
+    r = login("admin").post(f"/api/images/{S['A2']}/second-review", json={"agree": True})
     assert r.json()["status"] == "confirmed"
     rev = r.json()["reviews"]
     assert rev[0]["suggested_rank"] == 1
@@ -135,7 +136,7 @@ def test_disagreement_is_recorded_and_resolved(login, photos):
     # bio1 wrongly matches B1 to ATR-T-001
     r = bio1.post(f"/api/images/{S['B1']}/review", json={"decision": "confirmed_match", "tiger_id": tid})
     assert r.status_code == 200, r.text
-    r = bio2.post(f"/api/images/{S['B1']}/second-review", json={"agree": False, "decision": "new_tiger",
+    r = login("admin").post(f"/api/images/{S['B1']}/second-review", json={"agree": False, "decision": "new_tiger",
                                                                  "reason": "Stripe above hip differs"})
     assert r.json()["status"] == "disputed"
     assert bio2.post(f"/api/images/{S['B1']}/resolve", json={"decision": "new_tiger", "reason": "x"}).status_code == 403
