@@ -74,9 +74,9 @@ Then choose:
 Rules enforced by the system: the side must be set; poor-quality photos need a written override; a photo
 of a flank the tiger does not have yet (e.g. first right flank of a left-flank tiger) needs a reason and a second review.
 
-## 4. Second review (a different biologist)
-**2nd review** queue → check the photo and the first reviewer's decision → **I agree** or **I disagree**
-(with your alternative and reason). You cannot second-review your own decision.
+## 4. Admin check (second person)
+The second check is done by an **administrator**. **Admin check** queue → check the photo and the biologist's decision →
+**I agree** or **I disagree** (with your alternative and reason). You cannot check your own decision.
 Agreement makes the identity final (a provisional new tiger becomes active). Disagreement sends the photo to **Disputes**.
 
 ## 5. Disputes (administrator)

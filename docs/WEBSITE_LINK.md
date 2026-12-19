@@ -12,7 +12,7 @@ This server is reachable only over Tailscale, so the website cannot send photos 
 | Waiting to send | Not fetched yet |
 | Received | Fetched, being processed |
 | Waiting for biologist | No sure match (or the tiger box must be drawn). A biologist decides here, in the review queue |
-| Waiting for second biologist | First biologist decided; second check pending |
+| Waiting for admin | Biologist decided; an admin must confirm it |
 | Auto-identified | Very strong match with a verified tiger, accepted by the auto-accept rule; a biologist spot-checks it |
 | Confirmed by biologist / New tiger | Final. The tiger's name/local code (or ATR-T-nnn) is written to the record's Tiger_ID if that was empty |
 | Uncertain / Rejected / Error | See the Details column |

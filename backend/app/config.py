@@ -33,7 +33,7 @@ class Settings:
     tiger_id_prefix: str = field(default_factory=lambda: os.environ.get("ATR_TIGER_ID_PREFIX", "ATR-T-"))
     tiger_id_digits: int = field(default_factory=lambda: int(os.environ.get("ATR_TIGER_ID_DIGITS", "3")))
 
-    # Two-person verification. New tigers always need a second biologist.
+    # Two-person verification. New tigers always need a second check by an admin.
     second_review_for_matches: bool = field(default_factory=lambda: _bool("ATR_SECOND_REVIEW_FOR_MATCHES", True))
 
     # Matching engine: "sift" (default, no training needed) or "sift+embedding"

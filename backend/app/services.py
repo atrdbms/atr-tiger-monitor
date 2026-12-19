@@ -265,7 +265,7 @@ def second_review(db: Session, user: User, img: Image, body: dict, ip: str | Non
     if first is None:
         raise HTTPException(409, "No first review found")
     if first.reviewer_id == user.id:
-        raise HTTPException(403, "The second review must be done by a different biologist")
+        raise HTTPException(403, "The admin check must be done by a different person from the first reviewer")
     agree = bool(body.get("agree"))
     reason = (body.get("reason") or "").strip() or None
     if not agree and not reason:

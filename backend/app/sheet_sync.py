@@ -131,10 +131,10 @@ def result_for(db: Session, link: SheetLink) -> dict:
     if s == ImageStatus.pending_review:
         return {**base, "status": "Waiting for biologist", "detail": sugg, "points": pts}
     if s == ImageStatus.awaiting_second_review:
-        return {**base, "status": "Waiting for second biologist", "detail": f"First biologist chose {tiger_label(t) or 'a new tiger'}",
+        return {**base, "status": "Waiting for admin", "detail": f"First biologist chose {tiger_label(t) or 'a new tiger'}",
                 "points": pts}
     if s == ImageStatus.disputed:
-        return {**base, "status": "Waiting for biologist", "detail": "The two biologists disagree; an administrator will decide"}
+        return {**base, "status": "Waiting for biologist", "detail": "The biologist and the admin disagree; an administrator will decide"}
     if s == ImageStatus.uncertain:
         return {**base, "status": "Uncertain", "detail": "A biologist could not decide. " + sugg, "points": pts}
     if s == ImageStatus.rejected:

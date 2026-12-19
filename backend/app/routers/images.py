@@ -470,7 +470,7 @@ class SecondIn(BaseModel):
 
 @router.post("/images/{image_id}/second-review")
 def second(image_id: int, body: SecondIn, request: Request, background: BackgroundTasks,
-           user: User = Depends(require("review")), db: Session = Depends(get_db)):
+           user: User = Depends(require("second_review")), db: Session = Depends(get_db)):
     img = _get(db, image_id)
     services.second_review(db, user, img, body.model_dump(), _client_ip(request))
     db.commit()
